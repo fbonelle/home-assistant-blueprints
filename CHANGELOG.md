@@ -2,6 +2,10 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Lighting 2026.12.0.1 — 2026-12-03
+
+- Prise en charge de la télécommande IKEA BILRESA à deux boutons via Matter.
+
 ## Home Assistant 2026.12.0 — 3 décembre 2026
 
 - Tous les tests réussissent avec Home Assistant 2026.12.0 : nouvelles versions des blueprints.

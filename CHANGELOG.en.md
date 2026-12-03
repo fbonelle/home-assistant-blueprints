@@ -2,6 +2,10 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Lighting 2026.12.0.1 — 2026-12-03
+
+- Add support for the IKEA BILRESA dual button remote over Matter.
+
 ## Home Assistant 2026.12.0 — 3 December 2026
 
 - The whole test suite passes with Home Assistant 2026.12.0: new blueprint versions.

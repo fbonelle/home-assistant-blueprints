@@ -131,6 +131,7 @@ def test_apply_refuses_an_older_release_or_a_prerelease(copy):
 
 
 def test_bump_increments_the_counter_everywhere(copy):
+    lighting_before = versioning.read('lighting')
     version = versioning.read('integration_watchdog')
     release, counter = version.rsplit('.', 1)
     assert versioning.bump('integration_watchdog') == f'{release}.{int(counter) + 1}'
@@ -138,7 +139,7 @@ def test_bump_increments_the_counter_everywhere(copy):
         text = (copy / guide).read_text()
         assert f'{release}.{int(counter) + 1}' in text and version not in text
     # The other families keep their version, even where they share the same number.
-    assert versioning.read('lighting') == version
+    assert versioning.read('lighting') == lighting_before
 
 
 def test_check_ignores_prereleases(monkeypatch, tmp_path):

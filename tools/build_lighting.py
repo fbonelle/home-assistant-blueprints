@@ -139,6 +139,18 @@ def build_remote(key, model, engine, palette, version):
                                     else [model['filter']]}},
         },
     }
+    matter = model.get('transport') == 'matter'
+    if matter:
+        inputs = {f'button_{n}': {
+            'name': f'Button {n} event entity',
+            'selector': {'entity': {'filter': [{'integration': 'matter', 'domain': 'event',
+                                                'device_class': 'button'}]}},
+        } for n in (1, 2)}
+        triggers = [{'trigger': 'state', 'entity_id': Input(f'button_{n}'), 'id': f'button_{n}',
+                     'not_to': ['unknown', 'unavailable']} for n in (1, 2)]
+    else:
+        triggers = [{'trigger': 'event', 'event_type': 'zha_event',
+                     'event_data': {'device_id': Input('remote')}}]
     if model['targets'] == 'dial':
         for n in range(1, 5):
             inputs[f'light_{n}'] = {
@@ -190,6 +202,14 @@ def build_remote(key, model, engine, palette, version):
 
     # Variables in evaluation order: event fields, constants, inputs, gesture, target, action.
     variables = dict(engine['variables'])
+    if matter:
+        variables = {
+            'manual': "{{ trigger is not defined or trigger.platform | default('') != 'state' }}",
+            'now_ts': '{{ as_timestamp(now()) }}',
+            'event_ts': '{{ as_timestamp(trigger.to_state.state, 0) if not manual and trigger.to_state else 0 }}',
+            'command': "{{ trigger.to_state.attributes.get('event_type', '') if not manual and trigger.to_state else '' }}",
+            'dial_step': 0,
+        }
     variables['repeating_hold'] = model['repeating_hold']
     variables['catalog'] = {k: catalog_entry(v) for k, v in palette.items()}
     variables['double_keys'] = [k for k in keys if k.endswith('_double')]
@@ -263,13 +283,12 @@ def build_remote(key, model, engine, palette, version):
         },
         'mode': 'restart',
         'max_exceeded': 'silent',
-        'triggers': [{'trigger': 'event', 'event_type': 'zha_event',
-                      'event_data': {'device_id': Input('remote')}}],
+        'triggers': triggers,
         'variables': variables,
         'conditions': [{'condition': 'template', 'value_template': engine['condition']}],
         'actions': expand(engine['actions']),
     }
-    write(model['file'], blueprint, 'src/lighting/engine.yaml et src/lighting/models.yaml', REMOTE_NOTE)
+    write(model['file'], blueprint, 'src/lighting/engine.yaml et src/lighting/models.yaml', '' if matter else REMOTE_NOTE)
 
 
 def build():

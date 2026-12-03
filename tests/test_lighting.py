@@ -30,9 +30,10 @@ from homeassistant.util.yaml import load_yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = ROOT / 'blueprints/automation/lighting'
-REMOTES = ['hue_dimmer_remote.yaml', 'hue_tap_dial_remote.yaml',
+ZHA_REMOTES = ['hue_dimmer_remote.yaml', 'hue_tap_dial_remote.yaml',
            'ikea_on_off_switch.yaml', 'ikea_5_button_remote.yaml',
            'ikea_styrbar_remote.yaml', 'ewelink_button.yaml', 'aqara_button.yaml']
+REMOTES = ZHA_REMOTES + ['ikea_bilresa_dual_button.yaml']
 ALL = REMOTES + ['auto_off.yaml']
 REMOTE = 'a' * 32
 OTHER = 'b' * 32
@@ -766,7 +767,7 @@ async def test_ikea_reads_zigpy_enum_params(env):
         color_util.color_hs_to_xy(247.559, 49.804), abs=1e-3)
 
 
-@pytest.mark.parametrize('name', REMOTES)
+@pytest.mark.parametrize('name', ZHA_REMOTES)
 async def test_event_fields_render_as_plain_literals(env, name):
     """Home Assistant 2026.11 renders these variables to text before reading them back.
 
@@ -952,3 +953,38 @@ async def test_returning_lamp_preserves_active_timer(env):
     await lamp.async_turn_on()
     await env.hass.async_block_till_done()
     assert env.hass.states.get('timer.corridor').attributes['finishes_at'] == deadline
+
+
+async def test_bilresa_matter_timestamps_and_native_gestures(env):
+    from datetime import UTC, datetime
+
+    buttons = ['event.bilresa_first', 'event.bilresa_second']
+    for entity in buttons:
+        env.hass.states.async_set(entity, 'unknown')
+    await env.automation('ikea_bilresa_dual_button.yaml', button_1=buttons[0], button_2=buttons[1],
+                         light='light.plain', button_1_twice_action='off', button_2_twice_action='on')
+
+    async def press(index, gesture):
+        env.hass.states.async_set(buttons[index], datetime.now(UTC).isoformat(), {'event_type': gesture})
+        await env.hass.async_block_till_done()
+
+    lamp = env.lamps['plain']
+    await press(0, 'multi_press_1')
+    assert lamp.calls[-1][0] == 'on'
+    await press(0, 'multi_press_2')
+    assert lamp.calls[-1][0] == 'off'
+    await press(1, 'multi_press_2')
+    assert lamp.calls[-1][0] == 'on'
+    await press(1, 'multi_press_1')
+    assert lamp.calls[-1][0] == 'off'
+    before = len(lamp.calls)
+    env.hass.states.async_set(buttons[0], 'unavailable')
+    await press(0, 'multi_press_1')
+    assert len(lamp.calls) == before
+    env.hass.states.async_set(buttons[0], datetime.now(UTC).isoformat(), {'event_type': 'long_press'})
+    await asyncio.sleep(.15)
+    assert len(lamp.calls) > before
+    await press(0, 'long_release')
+    released = len(lamp.calls)
+    await asyncio.sleep(.6)
+    assert len(lamp.calls) == released
