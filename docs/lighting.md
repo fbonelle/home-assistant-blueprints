@@ -2,12 +2,13 @@
 
 **Français** · [English](lighting.en.md)
 
-Une famille de blueprints qui pilotent les lampes de la même façon, quelle que soit la télécommande ZHA, et un blueprint d’extinction automatique.
+Une famille de blueprints qui pilotent les lampes de la même façon, avec les télécommandes ZHA et Matter, et un blueprint d’extinction automatique.
 
 | Blueprint | Appareils | Gestes |
 |---|---|---|
 | [Aqara wireless button](../blueprints/automation/lighting/aqara_button.yaml) | lumi.remote.b1acn01 (WXKG11LM) | Appui simple, double appui, maintien |
 | [eWeLink / SONOFF button](../blueprints/automation/lighting/ewelink_button.yaml) | WB01, SNZB-01P, CK-TLSR8656-SS5-01 | Clic simple, double clic, appui long |
+| [IKEA BILRESA dual button](../blueprints/automation/lighting/ikea_bilresa_dual_button.yaml) | BILRESA dual button (Matter) | Simple, double, maintien et relâchement sur chaque bouton |
 | [IKEA STYRBAR remote](../blueprints/automation/lighting/ikea_styrbar_remote.yaml) | Remote Control N2 | Haut, Bas, Gauche, Droite : appui court, double appui, maintien |
 | [IKEA TRÅDFRI 5-button remote](../blueprints/automation/lighting/ikea_5_button_remote.yaml) | TRADFRI remote control | Centre, Plus, Moins, Gauche, Droite : appui court, double appui, maintien |
 | [IKEA TRÅDFRI on/off switch](../blueprints/automation/lighting/ikea_on_off_switch.yaml) | TRADFRI on/off switch | I et O : appui court, double appui, maintien |
@@ -24,11 +25,12 @@ Les formulaires des blueprints sont en anglais ; ce guide cite leurs libellés t
    [eWeLink](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fewelink_button.yaml) ·
    [Hue Dimmer](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fhue_dimmer_remote.yaml) ·
    [Hue Tap Dial](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fhue_tap_dial_remote.yaml) ·
+   [IKEA BILRESA](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fikea_bilresa_dual_button.yaml) ·
    [IKEA 5-button](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fikea_5_button_remote.yaml) ·
    [IKEA on/off](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fikea_on_off_switch.yaml) ·
    [IKEA STYRBAR](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fikea_styrbar_remote.yaml) ·
    [Lighting automatic switch-off](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Flighting%2Fauto_off.yaml).
-2. Créer une automatisation par télécommande : choisir la télécommande (**Remote**), la lampe (**Lamp**), puis l’action de chaque geste.
+2. Créer une automatisation par télécommande : choisir la télécommande (**Remote**), la lampe (**Lamp**), puis l’action de chaque geste. Pour la BILRESA, choisir les entités événement Matter des boutons 1 et 2.
 3. Facultatif : choisir un assistant de mémoire, **Memory helper (optional)** (voir plus bas).
 4. Vérifier avec **Menu → Exécuter les actions** : une notification décrit la lampe, la mémoire et les éventuels problèmes, sans commander la lampe.
 
