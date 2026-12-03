@@ -2,6 +2,14 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Home Assistant 2026.12.0 — 3 décembre 2026
+
+- Tous les tests réussissent avec Home Assistant 2026.12.0 : nouvelles versions des blueprints.
+- Battery watch : 2026.12.0.0 (précédemment 2026.11.3.1).
+- Integration watchdog : 2026.12.0.0 (précédemment 2026.11.3.1).
+- Lighting remotes and automatic switch-off : 2026.12.0.0 (précédemment 2026.11.3.1).
+- Notification system : 2026.12.0.0 (précédemment 2026.11.3.1).
+
 ## 2026.11.3.1 — 2026-11-25
 
 - Compatibilité glissante : version minimale égale au mois de Home Assistant validé moins trois mois calendaires ; prérequis et tests synchronisés automatiquement.
