@@ -12,6 +12,7 @@ A collection of blueprints built with standard Home Assistant features. Each blu
 | [Integration watchdog](docs/integration_watchdog.en.md) | Detect a problem using selected entities, try reloading the integration and notify you when intervention is needed. | **2026.12.0.0** | Home Assistant 2026.9 or later |
 | [Lighting remotes and automatic switch-off](docs/lighting.en.md) | One chosen action for each gesture of Aqara, eWeLink, Hue Dimmer, Hue Tap Dial, IKEA BILRESA, IKEA 5-button, IKEA on/off and IKEA STYRBAR remotes; switch-off after an on time. | **2026.12.0.1** | Home Assistant 2026.9 or later, ZHA or Matter; optional helper |
 | [Notification system](docs/notification_system.en.md) | One entry point: channels by level (mobile, ntfy, e-mail), duplicate filter, night time, fallback, text-to-speech and persistent notification relay. | **2026.12.0.0** | Home Assistant 2026.9 or later, four blueprints |
+| [UPS watch](docs/ups_watch.en.md) | Notify you when a UPS switches to battery, uses it for a moment, gets mains power back, has a low battery or one to replace, or stops answering; restart the NUT app when needed. | **2026.12.0.0** | Home Assistant 2026.9 or later, NUT integration |
 
 Each version is the Home Assistant release the blueprint was validated against, followed by a counter of the project's own changes: **2026.12.0.0** passed the whole test suite with Home Assistant 2026.12.0. With each new public Home Assistant release, the tests run again automatically; when they pass, every blueprint moves to the new version. The prerequisite gives the supported minimum: the month of the current validated release minus three calendar months (the `.0` release of that month, tested in CI).
 
@@ -45,6 +46,12 @@ One blueprint per ZHA remote model (Aqara and eWeLink buttons, Philips Hue Dimme
 Four blueprints working together: a **Dispatcher**, the entry point every automation calls, a **Channel sender** that isolates each channel to detect its failures, a queued **Text-to-speech** script and a **Mobile relay** that sends persistent notifications to the phone and clears them from it. Every address, device, schedule and rule is set in the forms; only two helpers need creating.
 
 [Installation and behaviour](docs/notification_system.en.md) · [Example package](examples/notification_system/package.yaml) · Import: [Channel sender](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotification_system%2Fchannel_sender.yaml), [Dispatcher](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotification_system%2Fdispatcher.yaml), [Mobile relay](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fnotification_system%2Fmobile_relay.yaml), [Text-to-speech](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotification_system%2Ftext_to_speech.yaml)
+
+## UPS watch
+
+One standalone blueprint per UPS monitored by the NUT integration. With the Network UPS Tools app of Home Assistant, its events give an immediate detection; for a UPS monitored by another server (a NAS), the status code is enough, and charging with no switch to battery seen is reported as a short battery use. Every event has its own notification level, compatible with the dispatcher of the Notification system; an unreachable UPS can restart the app before the alert.
+
+[Installation and settings](docs/ups_watch.en.md) · [Import the blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fups_watch%2Fups_watch.yaml) · [Examples](examples/ups_watch/automations.yaml)
 
 ## Development
 

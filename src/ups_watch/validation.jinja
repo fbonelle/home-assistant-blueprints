@@ -1,0 +1,24 @@
+{%- set ns = namespace(errors=[]) -%}
+{%- if not status_entity.startswith('sensor.') or states[status_entity] is none -%}
+  {%- set ns.errors = ns.errors + ['Choose the « Status code » sensor of the UPS (NUT integration).'] -%}
+{%- endif -%}
+{%- for entity in [battery_entity, runtime_entity, alarm_entity] -%}
+  {%- if entity | length > 0 and (not entity.startswith('sensor.') or states[entity] is none) -%}
+    {%- set ns.errors = ns.errors + ['An optional sensor no longer exists: ' ~ entity ~ '.'] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for value, lower, upper in [(short_use_delay, 0, 300), (unreachable_delay, 30, 3600)] -%}
+  {%- if value is not number or value is boolean or not lower <= value <= upper -%}
+    {%- set ns.errors = ns.errors + ['A delay is outside its limits.'] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for value in levels.values() -%}
+  {%- if value not in ['critical', 'warning', 'info', 'technical', 'none'] -%}
+    {%- set ns.errors = ns.errors + ['A notification level is not one of critical, warning, info, technical or none.'] -%}
+  {%- endif -%}
+{%- endfor -%}
+{#- Restarting an app goes through the Supervisor (Home Assistant OS or Supervised). -#}
+{%- if app_slug | length > 0 and integration_entities('hassio') | count == 0 -%}
+  {%- set ns.errors = ns.errors + ['Restarting an app needs Home Assistant OS or Supervised: leave « App to restart » empty.'] -%}
+{%- endif -%}
+{{ ns.errors | unique | list }}

@@ -2,6 +2,10 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## UPS watch 2026.12.0.0 — 2026-12-06
+
+- Nouveau blueprint : surveillance d’un onduleur NUT (passage sur batterie, usage bref, retour du secteur, batterie faible ou à remplacer, alarmes, perte de contact avec relance facultative de l’application), avec un niveau de notification par événement.
+
 ## Lighting 2026.12.0.1 — 2026-12-03
 
 - Prise en charge de la télécommande IKEA BILRESA à deux boutons via Matter.

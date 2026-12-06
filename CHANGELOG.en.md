@@ -2,6 +2,10 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## UPS watch 2026.12.0.0 — 2026-12-06
+
+- New blueprint: watch of a NUT UPS (switch to battery, short battery use, return of mains power, low battery or battery to replace, alarms, loss of contact with an optional restart of the app), with one notification level per event.
+
 ## Lighting 2026.12.0.1 — 2026-12-03
 
 - Add support for the IKEA BILRESA dual button remote over Matter.
