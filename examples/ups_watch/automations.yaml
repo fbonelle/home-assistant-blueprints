@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Fictional identifiers. Replace the sensors, the app and the notification actions before enabling.
+# First UPS: connected by USB to Home Assistant and served by the local Network UPS Tools app,
+# whose events give an immediate detection.
+- id: ups_watch_living_room
+  alias: UPS watch — living room
+  use_blueprint:
+    path: fbonelle/ups_watch.yaml
+    input:
+      status_sensor: sensor.living_room_ups_status_code
+      display_name: Living room UPS
+      nut_ups_name: living_room_ups
+      battery_sensor: sensor.living_room_ups_battery_charge
+      runtime_sensor: sensor.living_room_ups_battery_runtime
+      alarm_sensor: sensor.living_room_ups_alarms
+      short_use_delay: 10
+      unreachable_delay: 300
+      restart_app: a0d7b954_nut
+      notification_actions:
+      - action: script.notify_dispatch_global
+        data:
+          title: '{{ ups_title }}'
+          message: '{{ ups_message }}'
+          level: '{{ ups_level }}'
+# Second UPS: monitored by the NUT server of a NAS; Home Assistant only reads its status code.
+- id: ups_watch_office
+  alias: UPS watch — office
+  use_blueprint:
+    path: fbonelle/ups_watch.yaml
+    input:
+      status_sensor: sensor.office_ups_status_code
+      display_name: Office UPS
+      battery_sensor: sensor.office_ups_battery_charge
+      runtime_sensor: sensor.office_ups_battery_runtime
+      report_unseen_battery_use: true
+      level_reachable_again: none
+      notification_actions:
+      - action: script.notify_dispatch_global
+        data:
+          title: '{{ ups_title }}'
+          message: '{{ ups_message }}'
+          level: '{{ ups_level }}'

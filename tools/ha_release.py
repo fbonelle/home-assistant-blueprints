@@ -48,6 +48,7 @@ LABELS = {
     'integration_watchdog': 'Integration watchdog',
     'lighting': 'Lighting remotes and automatic switch-off',
     'notification_system': 'Notification system',
+    'ups_watch': 'UPS watch',
 }
 assert set(LABELS) == set(versioning.FAMILIES)
 # Integrations with requirements that the tests load (local_todo: memory of the battery watch).

@@ -1,0 +1,499 @@
+blueprint:
+  name: UPS watch
+  description: >-
+    Watches one uninterruptible power supply (UPS) monitored by the NUT integration and runs
+    your notification actions when it switches to battery, uses its battery for a moment,
+    returns to mains power, reaches a low battery level, asks for a battery replacement or
+    stops answering. With the local Network UPS Tools app, its events are used for an
+    immediate detection; the app can also be restarted when the UPS stays unreachable. Each
+    event has its own notification level, and « none » silences it. Create one automation per
+    UPS.
+    Guide: https://github.com/fbonelle/home-assistant-blueprints/blob/main/docs/ups_watch.en.md
+  domain: automation
+  homeassistant:
+    min_version: '@min_version'  # tools/versioning.py (minimum_ha)
+  source_url: https://github.com/fbonelle/home-assistant-blueprints/blob/main/blueprints/automation/ups_watch/ups_watch.yaml
+  author: fbonelle
+  input:
+    ups:
+      name: UPS to watch
+      input:
+        status_sensor:
+          name: Status code sensor
+          description: >-
+            Sensor « Status code » of the UPS, created by the NUT integration (values such as
+            OL, OB DISCHRG, OL CHRG LB). Its unavailability means that Home Assistant no longer
+            receives data from the UPS.
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                integration: nut
+        display_name:
+          name: Name in notifications
+          description: Leave empty to use the name of the UPS device.
+          default: ''
+          selector: {text: {}}
+        nut_ups_name:
+          name: UPS name in the local Network UPS Tools app (optional)
+          description: >-
+            Name of the UPS in the configuration of the Network UPS Tools app running on this
+            Home Assistant (devices → name). The app then sends an event as soon as the UPS
+            changes state, while the NUT integration reads the UPS only once a minute. Leave
+            empty for a UPS monitored by another NUT server (a NAS, for example): the status
+            code sensor is then used.
+          default: ''
+          selector: {text: {}}
+        battery_sensor:
+          name: Battery charge sensor (optional)
+          description: Quoted in the messages.
+          default: ''
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                integration: nut
+                device_class: battery
+        runtime_sensor:
+          name: Battery runtime sensor (optional)
+          description: Quoted in the messages.
+          default: ''
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                integration: nut
+                device_class: duration
+        alarm_sensor:
+          name: Alarms sensor (optional)
+          description: >-
+            Sensor « Alarms » of the UPS. Every new alarm is reported with the level of the
+            battery replacement.
+          default: ''
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                integration: nut
+    detection:
+      name: Detection
+      input:
+        short_use_delay:
+          name: Duration below which a battery use counts as short (seconds)
+          description: >-
+            A return to mains power within this delay is reported once as a short battery use
+            (voltage dip or very short power cut) instead of two messages. 0 reports every switch
+            to battery immediately.
+          default: 10
+          selector:
+            number: {min: 0, max: 300, step: 1, unit_of_measurement: s, mode: box}
+        report_unseen_battery_use:
+          name: Report a battery use seen only through charging
+          description: >-
+            Without the app events, a battery use shorter than one reading of the NUT
+            integration (one minute) is never seen as « on battery ». When the status code starts
+            charging (CHRG or DISCHRG on mains) without having shown « on battery », a short
+            battery use is reported.
+          default: true
+          selector: {boolean: {}}
+        unreachable_delay:
+          name: Delay before the UPS counts as unreachable (seconds)
+          default: 300
+          selector:
+            number: {min: 30, max: 3600, step: 1, unit_of_measurement: s, mode: box}
+        restart_app:
+          name: App to restart when the UPS is unreachable (optional)
+          description: >-
+            Usually the Network UPS Tools app of this Home Assistant. It is restarted once per
+            loss of contact, after the delay above; the alert is sent only if the UPS is still
+            unreachable after the same delay again. Leave empty to only send the alert.
+          default: ''
+          selector: {app: {}}
+    levels:
+      name: Notification levels
+      description: >-
+        Passed to the notification actions as ups_level. The default values match the levels of
+        the « Notifications — Dispatcher » blueprint; « none » runs no action for the event.
+      collapsed: true
+      input:
+        level_on_battery:
+          name: On battery
+          default: critical
+          selector: &level_selector
+            select:
+              options:
+              - {value: critical, label: Critical}
+              - {value: warning, label: Warning}
+              - {value: info, label: Information}
+              - {value: technical, label: Technical}
+              - {value: none, label: None (no notification)}
+        level_short_use:
+          name: Short battery use
+          default: warning
+          selector: *level_selector
+        level_back_on_mains:
+          name: Back on mains power
+          default: info
+          selector: *level_selector
+        level_low_battery:
+          name: Low battery
+          default: critical
+          selector: *level_selector
+        level_replace_battery:
+          name: Battery to replace or UPS alarm
+          default: warning
+          selector: *level_selector
+        level_unreachable:
+          name: UPS unreachable
+          default: warning
+          selector: *level_selector
+        level_reachable_again:
+          name: UPS reachable again
+          description: Only after an « UPS unreachable » alert.
+          default: info
+          selector: *level_selector
+    notifications:
+      name: Notifications
+      input:
+        notification_actions:
+          name: Notification actions
+          description: >-
+            Run for every event whose level is not « none ». Available variables: ups_title,
+            ups_message, ups_level (critical, warning, info or technical), ups_event (on_battery,
+            short_use, back_on_mains, low_battery, replace_battery, alarm, unreachable,
+            reachable_again), ups_name. With the notification system of this repository, call
+            the dispatcher script with title, message and level.
+          default:
+          - action: persistent_notification.create
+            data:
+              title: '{{ ups_title }}'
+              message: '{{ ups_message }}'
+          selector: {action: {}}
+        notification_conditions:
+          name: Extra conditions for the notifications
+          description: The detections and the app restart still happen when these conditions fail.
+          default: []
+          selector: {condition: {}}
+        logging:
+          name: Log the events
+          description: INFO level, ups_watch logger.
+          default: false
+          selector: {boolean: {}}
+# Several events can overlap: a power cut during a loss of contact, or a low battery while the
+# run of the switch to battery waits for the return of mains power.
+mode: parallel
+max: 10
+max_exceeded: silent
+# Limited templates only: they choose the triggers when the automation loads.
+trigger_variables:
+  status_entity: !input status_sensor
+  alarm_entity: !input alarm_sensor
+  nut_ups_name: !input nut_ups_name
+  report_unseen_battery_use: !input report_unseen_battery_use
+  use_events: '{{ nut_ups_name | length > 0 }}'
+triggers:
+# Switch to battery: the app event when it is available, otherwise the status code.
+- trigger: event
+  event_type: nut.ups_event
+  event_data:
+    ups_name: !input nut_ups_name
+    notify_type: ONBATT
+  id: on_battery
+  enabled: '{{ use_events }}'
+- trigger: template
+  value_template: "{{ 'OB' in (states(status_entity) | string).split() }}"
+  id: on_battery
+  enabled: '{{ not use_events }}'
+- trigger: event
+  event_type: nut.ups_event
+  event_data:
+    ups_name: !input nut_ups_name
+    notify_type: LOWBATT
+  id: low_battery
+  enabled: '{{ use_events }}'
+- trigger: template
+  value_template: "{{ 'LB' in (states(status_entity) | string).split() }}"
+  id: low_battery
+  enabled: '{{ not use_events }}'
+# The replacement request comes from the status code in both modes: the app repeats its own
+# event every twelve hours, the status code changes once.
+- trigger: template
+  value_template: "{{ 'RB' in (states(status_entity) | string).split() }}"
+  id: replace_battery
+- trigger: template
+  value_template: >-
+    {{ alarm_entity | length > 0
+       and states(alarm_entity) | string | trim not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
+  id: alarm
+- trigger: template
+  value_template: >-
+    {%- set tokens = (states(status_entity) | string).split() -%}
+    {{ 'OB' not in tokens and ('CHRG' in tokens or 'DISCHRG' in tokens) }}
+  id: unseen_battery_use
+  enabled: '{{ report_unseen_battery_use and not use_events }}'
+- trigger: state
+  entity_id: !input status_sensor
+  to: unavailable
+  for:
+    seconds: !input unreachable_delay
+  id: unreachable
+# A UPS already unreachable when Home Assistant starts never changes to « unavailable ».
+- trigger: homeassistant
+  event: start
+  id: startup
+variables:
+  battery_entity: !input battery_sensor
+  runtime_entity: !input runtime_sensor
+  display_name: !input display_name
+  short_use_delay: !input short_use_delay
+  unreachable_delay: !input unreachable_delay
+  app_slug: !input restart_app
+  levels:
+    on_battery: !input level_on_battery
+    short_use: !input level_short_use
+    back_on_mains: !input level_back_on_mains
+    low_battery: !input level_low_battery
+    replace_battery: !input level_replace_battery
+    alarm: !input level_replace_battery
+    unreachable: !input level_unreachable
+    reachable_again: !input level_reachable_again
+  logging: !input logging
+  ups_name: >-
+    {%- set device = device_id(status_entity) -%}
+    {%- if display_name | trim | length > 0 -%}{{ display_name | trim }}
+    {%- elif device -%}{{ device_attr(device, 'name_by_user') or device_attr(device, 'name') }}
+    {%- else -%}{{ state_attr(status_entity, 'friendly_name') or status_entity }}{%- endif -%}
+  notification_id: '{{ "ups_watch_" ~ sha256(this.entity_id)[:12] }}'
+  errors: '@template:validation'
+actions:
+- if: '{{ errors | count > 0 }}'
+  then:
+  - action: persistent_notification.create
+    data:
+      notification_id: '{{ notification_id }}'
+      title: UPS watch — configuration
+      message: '{{ errors | join("\n") }}'
+  - action: system_log.write
+    data:
+      logger: ups_watch
+      level: warning
+      message: '{{ this.entity_id }}: {{ errors | join(" ") }}'
+  - stop: Invalid configuration.
+- choose:
+  # ------------------------------------------------------------------ switch to battery
+  - conditions:
+    - condition: trigger
+      id: on_battery
+    sequence:
+    - variables:
+        started: '{{ now().timestamp() }}'
+    # A quick return to mains power is a single « short battery use » message.
+    - if: '{{ short_use_delay > 0 }}'
+      then:
+      - wait_for_trigger: &back_on_mains_triggers
+        - trigger: event
+          event_type: nut.ups_event
+          event_data:
+            ups_name: !input nut_ups_name
+            notify_type: ONLINE
+        - trigger: template
+          value_template: >-
+            {%- set state = states(status_entity) | string -%}
+            {{ state not in ['unavailable', 'unknown'] and 'OB' not in state.split() }}
+        timeout:
+          seconds: '{{ short_use_delay }}'
+        continue_on_timeout: true
+      - if: '{{ wait.trigger is not none }}'
+        then:
+        - variables:
+            elapsed: '{{ (now().timestamp() - started) | round(0) | int }}'
+        # Measures read when the message is written, not when the run started.
+        - &measures
+          variables:
+            charge_text: >-
+              {%- set value = states(battery_entity) if battery_entity | length > 0 else 'unknown' -%}
+              {{ (value | float | round(0) | int) ~ ' %' if value | is_number else 'unknown' }}
+            runtime_text: >-
+              {%- if runtime_entity | length > 0 and states(runtime_entity) | is_number -%}
+                {%- set unit = state_attr(runtime_entity, 'unit_of_measurement') -%}
+                {%- set value = states(runtime_entity) | float -%}
+                {%- set seconds = value * 60 if unit == 'min' else (value * 3600 if unit == 'h' else value) -%}
+                {{ (seconds / 60) | round(0) | int }} min
+              {%- else -%}unknown{%- endif -%}
+            duration_text: >-
+              {%- set seconds = elapsed | default(0) | int(0) -%}
+              {%- if seconds < 60 -%}{{ seconds }} s
+              {%- elif seconds < 3600 -%}{{ seconds // 60 }} min {{ '%02d' | format(seconds % 60) }} s
+              {%- else -%}{{ seconds // 3600 }} h {{ '%02d' | format((seconds % 3600) // 60) }} min{%- endif -%}
+        - variables:
+            ups_event: short_use
+            ups_title: '⚡ {{ ups_name }}: short battery use'
+            ups_message: >-
+              The UPS ran on battery for {{ duration_text }} (voltage dip or very short power cut).
+              Battery {{ charge_text }}.
+        - &notify
+          sequence:
+          - variables:
+              ups_level: '{{ levels[ups_event] }}'
+          - if: '{{ logging }}'
+            then:
+            - action: system_log.write
+              data:
+                logger: ups_watch
+                level: info
+                message: '{{ this.entity_id }}: {{ ups_event }} ({{ ups_level }}) — {{ ups_message }}'
+          - if:
+            - condition: template
+              value_template: '{{ ups_level != "none" }}'
+            - condition: and
+              conditions: !input notification_conditions
+            then:
+            - sequence: !input notification_actions
+        - stop: Short battery use reported.
+    - *measures
+    - variables:
+        ups_event: on_battery
+        ups_title: '🔋 {{ ups_name }}: on battery'
+        ups_message: >-
+          Mains power is lost: the UPS runs on its battery. Battery {{ charge_text }}, estimated
+          runtime {{ runtime_text }}.
+    - *notify
+    - wait_for_trigger: *back_on_mains_triggers
+      timeout:
+        hours: 24
+      continue_on_timeout: false
+    - variables:
+        elapsed: '{{ (now().timestamp() - started) | round(0) | int }}'
+    - *measures
+    - variables:
+        ups_event: back_on_mains
+        ups_title: '🔌 {{ ups_name }}: back on mains power'
+        ups_message: >-
+          Mains power is back after {{ duration_text }} on battery. Battery {{ charge_text }}.
+    - *notify
+  # ------------------------------------------------------------------ battery use seen only through charging
+  - conditions:
+    - condition: trigger
+      id: unseen_battery_use
+    # Charging after a reported « on battery », or after a loss of contact, is not a new event.
+    - condition: template
+      value_template: >-
+        {%- set before = trigger.from_state.state | default('unavailable') | string -%}
+        {{ before not in ['unavailable', 'unknown'] and 'OB' not in before.split() }}
+    sequence:
+    - *measures
+    - variables:
+        ups_event: short_use
+        ups_title: '⚡ {{ ups_name }}: short battery use'
+        ups_message: >-
+          The UPS is charging its battery although it was never seen on battery: it ran on battery
+          for a moment (voltage dip or very short power cut). Battery {{ charge_text }}.
+    - *notify
+  # ------------------------------------------------------------------ low battery
+  - conditions:
+    - condition: trigger
+      id: low_battery
+    sequence:
+    - *measures
+    - variables:
+        ups_event: low_battery
+        ups_title: '🪫 {{ ups_name }}: battery low'
+        ups_message: >-
+          The battery of the UPS is low: the connected devices will soon lose power. Battery
+          {{ charge_text }}, estimated runtime {{ runtime_text }}.
+    - *notify
+  # ------------------------------------------------------------------ battery replacement and alarms
+  - conditions:
+    - condition: trigger
+      id: replace_battery
+    sequence:
+    - variables:
+        ups_event: replace_battery
+        ups_title: '🔧 {{ ups_name }}: replace the battery'
+        ups_message: The UPS reports that its battery must be replaced.
+    - *notify
+  - conditions:
+    - condition: trigger
+      id: alarm
+    sequence:
+    - variables:
+        ups_event: alarm
+        ups_title: '🔧 {{ ups_name }}: alarm'
+        ups_message: 'The UPS reports an alarm: {{ states(alarm_entity) | trim }}'
+    - *notify
+  # ------------------------------------------------------------------ loss of contact
+  - conditions:
+    - condition: trigger
+      id: [unreachable, startup]
+    sequence:
+    # A « condition » step would only end this nested sequence: « stop » ends the run.
+    - if:
+      - condition: trigger
+        id: startup
+      then:
+      - if: "{{ states(status_entity) != 'unavailable' }}"
+        then:
+        - stop: The UPS is reachable at start-up.
+      - variables:
+          start_ts: '{{ now().timestamp() }}'
+      - delay:
+          seconds: '{{ unreachable_delay }}'
+      # Unavailable since before the start: the « unreachable » trigger never fires for it.
+      - if: >-
+          {{ not (states(status_entity) == 'unavailable'
+                  and states[status_entity].last_changed.timestamp() < start_ts) }}
+        then:
+        - stop: Contact restored, or lost after the start (handled by the « unreachable » trigger).
+    - variables:
+        lost_since: '{{ states[status_entity].last_changed.timestamp() }}'
+        restarted: '{{ app_slug | length > 0 }}'
+    - if: '{{ restarted }}'
+      then:
+      - action: hassio.app_restart
+        data:
+          app: '{{ app_slug }}'
+        continue_on_error: true
+      - if: '{{ logging }}'
+        then:
+        - action: system_log.write
+          data:
+            logger: ups_watch
+            level: info
+            message: '{{ this.entity_id }}: app {{ app_slug }} restarted, the UPS was unreachable.'
+      - wait_template: "{{ states(status_entity) != 'unavailable' }}"
+        timeout:
+          seconds: '{{ unreachable_delay }}'
+        continue_on_timeout: true
+      - if: '{{ wait.completed }}'
+        then:
+        - if: '{{ logging }}'
+          then:
+          - action: system_log.write
+            data:
+              logger: ups_watch
+              level: info
+              message: '{{ this.entity_id }}: the UPS is reachable again after the app restart.'
+        - stop: Contact restored by the app restart.
+    - variables:
+        elapsed: '{{ (now().timestamp() - lost_since) | round(0) | int }}'
+    - *measures
+    - variables:
+        ups_event: unreachable
+        ups_title: '❓ {{ ups_name }}: UPS unreachable'
+        ups_message: >-
+          Home Assistant has received no data from the UPS for {{ duration_text }}{{
+          ' (restarting the app ' ~ app_slug ~ ' did not help)' if restarted else '' }}. A power cut
+          would not be detected. Check the UPS, its USB cable and the NUT server.
+    - *notify
+    - wait_template: "{{ states(status_entity) != 'unavailable' }}"
+      timeout:
+        hours: 24
+      continue_on_timeout: false
+    - variables:
+        elapsed: '{{ (now().timestamp() - lost_since) | round(0) | int }}'
+    - *measures
+    - variables:
+        ups_event: reachable_again
+        ups_title: '✅ {{ ups_name }}: UPS reachable again'
+        ups_message: 'Home Assistant receives data from the UPS again, after {{ duration_text }}.'
+    - *notify

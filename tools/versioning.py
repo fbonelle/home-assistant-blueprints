@@ -51,6 +51,10 @@ FAMILIES = {
         'guides': [],
         'readme_link': 'docs/lighting',
     },
+    'ups_watch': {
+        'guides': ['docs/ups_watch.md', 'docs/ups_watch.en.md'],
+        'readme_link': 'docs/ups_watch',
+    },
 }
 READMES = ['README.md', 'README.en.md']
 
