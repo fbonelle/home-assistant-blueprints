@@ -2,7 +2,7 @@
 
 [Français](ups_watch.md) · **English** · [Home](../README.en.md)
 
-Version **2026.12.0.0**. A standalone blueprint that watches a UPS monitored by the NUT integration: switch to battery, short battery use, return of mains power, low battery, battery to replace and loss of contact. Every event has its own notification level, which can be changed.
+Version **2026.12.1.0**. A standalone blueprint that watches a UPS monitored by the NUT integration: switch to battery, short battery use, return of mains power, low battery, battery to replace and loss of contact. Every event has its own notification level, which can be changed.
 
 ## Installation
 
