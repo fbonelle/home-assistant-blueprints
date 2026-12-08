@@ -2,6 +2,15 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Home Assistant 2026.12.1 — 8 December 2026
+
+- The whole test suite passes with Home Assistant 2026.12.1: new blueprint versions.
+- Battery watch: 2026.12.1.0 (previously 2026.12.0.0).
+- Integration watchdog: 2026.12.1.0 (previously 2026.12.0.0).
+- Lighting remotes and automatic switch-off: 2026.12.1.0 (previously 2026.12.0.1).
+- Notification system: 2026.12.1.0 (previously 2026.12.0.0).
+- UPS watch: 2026.12.1.0 (previously 2026.12.0.0).
+
 ## UPS watch 2026.12.0.0 — 2026-12-06
 
 - New blueprint: watch of a NUT UPS (switch to battery, short battery use, return of mains power, low battery or battery to replace, alarms, loss of contact with an optional restart of the app), with one notification level per event.
