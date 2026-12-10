@@ -2,7 +2,7 @@
 
 **Français** · [English](ups_watch.en.md) · [Accueil](../README.md)
 
-Version **2026.12.1.0**. Un blueprint autonome qui surveille un onduleur suivi par l’intégration NUT : passage sur batterie, usage bref de la batterie, retour du secteur, batterie faible, batterie à remplacer et perte de contact. Chaque événement a son niveau de notification, réglable. Le formulaire et les messages sont en anglais ; ce guide cite ses libellés tels qu’ils apparaissent.
+Version **2026.12.2.0**. Un blueprint autonome qui surveille un onduleur suivi par l’intégration NUT : passage sur batterie, usage bref de la batterie, retour du secteur, batterie faible, batterie à remplacer et perte de contact. Chaque événement a son niveau de notification, réglable. Le formulaire et les messages sont en anglais ; ce guide cite ses libellés tels qu’ils apparaissent.
 
 ## Installation
 
