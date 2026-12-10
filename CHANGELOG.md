@@ -2,6 +2,15 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Home Assistant 2026.12.2 — 10 décembre 2026
+
+- Tous les tests réussissent avec Home Assistant 2026.12.2 : nouvelles versions des blueprints.
+- Battery watch : 2026.12.2.0 (précédemment 2026.12.1.0).
+- Integration watchdog : 2026.12.2.0 (précédemment 2026.12.1.0).
+- Lighting remotes and automatic switch-off : 2026.12.2.0 (précédemment 2026.12.1.0).
+- Notification system : 2026.12.2.0 (précédemment 2026.12.1.0).
+- UPS watch : 2026.12.2.0 (précédemment 2026.12.1.0).
+
 ## Home Assistant 2026.12.1 — 8 décembre 2026
 
 - Tous les tests réussissent avec Home Assistant 2026.12.1 : nouvelles versions des blueprints.
