@@ -2,6 +2,10 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Lighting 2026.12.2.1 — 2026-12-15
+
+- A ZHA light group switched on by a remote after a switch-off from the dashboard or a voice assistant no longer comes on at full brightness: the level ZHA saved at the switch-off is sent with the transition. Without a saved level, the lamp is switched on without a transition and resumes its own level.
+
 ## Home Assistant 2026.12.2 — 10 December 2026
 
 - The whole test suite passes with Home Assistant 2026.12.2: new blueprint versions.
