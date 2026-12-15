@@ -2,6 +2,10 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Lighting 2026.12.2.1 — 2026-12-15
+
+- Un groupe de lampes ZHA allumé par une télécommande après une extinction depuis le tableau de bord ou un assistant vocal ne s’allume plus à pleine luminosité : le niveau mémorisé par ZHA à l’extinction est envoyé avec la transition. Sans niveau mémorisé, la lampe est allumée sans transition et reprend son propre niveau.
+
 ## Home Assistant 2026.12.2 — 10 décembre 2026
 
 - Tous les tests réussissent avec Home Assistant 2026.12.2 : nouvelles versions des blueprints.

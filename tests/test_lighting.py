@@ -91,6 +91,68 @@ class Lamp(LightEntity):
         self.async_write_ha_state()
 
 
+class ZhaLight(Lamp):
+    """A ZHA lamp or light group, with the level choice of the zha library (2.5.2).
+
+    ZHA saves the brightness at each switch-off (off_brightness) and reuses it by itself only
+    after a switch-off with a transition (off_with_transition). Otherwise a switch-on with a
+    transition, or with a color while off, and no brightness is sent at the group's own
+    brightness, which a group no longer has while off: ZHA then sends 254. A plain switch-on
+    sends the On command, and each bulb resumes its own level. A switch-on made elsewhere
+    clears the saved level.
+    """
+
+    def __init__(self, name, modes, brightness=64, on=True, group=True):
+        super().__init__(name, modes, brightness=brightness, on=on)
+        self.off_with_transition = False
+        self.off_brightness = None
+        self.bulb_level = brightness
+        # A single ZHA lamp keeps its brightness while off; only a group loses it.
+        self.is_group = group
+
+    @property
+    def extra_state_attributes(self):
+        attributes = {'off_with_transition': self.off_with_transition, 'off_brightness': self.off_brightness}
+        if self.is_group:
+            attributes['group_entities'] = [f'{self.entity_id}_member_1', f'{self.entity_id}_member_2']
+        return attributes
+
+    async def async_turn_on(self, **kwargs):
+        transition = kwargs.get('transition')
+        brightness = kwargs.get('brightness')
+        colour = any(key in kwargs for key in ('xy_color', 'hs_color', 'rgb_color', 'color_temp_kelvin'))
+        was_on = self._attr_is_on
+        if brightness is None and self.off_with_transition and self.off_brightness is not None:
+            brightness = self.off_brightness
+        if brightness is not None:
+            level = min(254, brightness)
+        elif transition is not None or (colour and not was_on):
+            level = (self._attr_brightness if was_on or not self.is_group else None) or 254
+        else:
+            level = self._attr_brightness if was_on else self.bulb_level
+        self.off_with_transition = False
+        self.off_brightness = None
+        await super().async_turn_on(**kwargs)
+        self._attr_brightness = self.bulb_level = level
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs):
+        if not self.off_with_transition:
+            self.off_brightness = self._attr_brightness
+        if 'transition' in kwargs:
+            # A move to level 0 leaves the bulbs at the minimum level.
+            self.off_with_transition = True
+            self.bulb_level = 1
+        await super().async_turn_off(**kwargs)
+
+    def switched_off_elsewhere(self):
+        """Off by a report (wall switch, bound remote): ZHA keeps no saved level."""
+        self._attr_is_on = False
+        self.off_with_transition = False
+        self.off_brightness = None
+        self.async_write_ha_state()
+
+
 class Env:
     async def setup(self, path, start=True):
         self.hass = core.HomeAssistant(str(path))
@@ -114,6 +176,8 @@ class Env:
             'one': Lamp('one', [ColorMode.BRIGHTNESS], on=False),
             'two': Lamp('two', [ColorMode.BRIGHTNESS], on=False),
             'three': Lamp('three', [ColorMode.BRIGHTNESS], on=False),
+            'zgroup': ZhaLight('zgroup', [ColorMode.XY]),
+            'zlamp': ZhaLight('zlamp', [ColorMode.BRIGHTNESS], group=False),
         }
         await self.hass.data['light'].async_add_entities(list(self.lamps.values()))
         target = path / 'blueprints/automation/local'
@@ -988,3 +1052,131 @@ async def test_bilresa_matter_timestamps_and_native_gestures(env):
     released = len(lamp.calls)
     await asyncio.sleep(.6)
     assert len(lamp.calls) == released
+
+
+# ---------------------------------------------------------------- ZHA light groups switched on from off
+
+async def plain_off(env, name):
+    """Switch-off without a transition, as the dashboard or a voice assistant sends it."""
+    await env.hass.services.async_call('light', 'turn_off', {'entity_id': f'light.{name}'}, blocking=True)
+    env.lamps[name].calls.clear()
+
+
+async def test_zha_group_after_plain_off_comes_back_at_its_level_with_the_fade(env):
+    await env.automation('hue_tap_dial_remote.yaml', remote=REMOTE, light_1='light.one',
+                         light_2='light.zgroup')
+    await plain_off(env, 'zgroup')
+    await env.press('button_2_press', settle=None)
+    # Without the saved level, ZHA would send the transition alone and the group full brightness.
+    assert env.lamps['zgroup'].calls == [('on', {'transition': 1, 'brightness': 64})]
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_zha_group_after_fading_off_comes_back_at_its_level(env):
+    await env.automation('hue_tap_dial_remote.yaml', remote=REMOTE, light_1='light.one',
+                         light_2='light.zgroup')
+    await env.press('button_2_press', settle=None, spacing=.15)
+    assert env.lamps['zgroup'].calls[-1] == ('off', {'transition': 1})
+    await env.press('button_2_press', settle=None)
+    assert env.lamps['zgroup'].calls[-1] == ('on', {'transition': 1, 'brightness': 64})
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_zha_group_without_saved_level_is_switched_on_without_fade(env):
+    await env.automation('hue_tap_dial_remote.yaml', remote=REMOTE, light_1='light.one',
+                         light_2='light.zgroup')
+    env.lamps['zgroup'].switched_off_elsewhere()
+    await env.hass.async_block_till_done()
+    await env.press('button_2_press', settle=None)
+    # The On command lets each bulb resume its own level.
+    assert env.lamps['zgroup'].calls == [('on', {})]
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_turn_on_action_uses_the_saved_level_of_a_zha_group(env):
+    await env.automation('ikea_on_off_switch.yaml', remote=REMOTE, light='light.zgroup')
+    await plain_off(env, 'zgroup')
+    await env.press('on', cluster_id=6, endpoint_id=1, settle=None)
+    assert env.lamps['zgroup'].calls == [('on', {'transition': 1, 'brightness': 64})]
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_turn_on_action_keeps_the_fade_alone_on_a_lamp_that_is_already_on(env):
+    await env.automation('ikea_on_off_switch.yaml', remote=REMOTE, light='light.zgroup')
+    await env.press('on', cluster_id=6, endpoint_id=1, settle=None)
+    assert env.lamps['zgroup'].calls == [('on', {'transition': 1})]
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_preset_on_off_zha_group_uses_its_saved_level(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.zgroup',
+                         palette=['blue', 'lime'])
+    await plain_off(env, 'zgroup')
+    await env.press('press', args=[256, 13, 0], settle=None)
+    calls = env.lamps['zgroup'].calls
+    assert len(calls) == 1 and calls[0][1]['brightness'] == 64 and calls[0][1]['transition'] == 0.5
+    assert calls[0][1]['xy_color'] == pytest.approx(color_util.color_hs_to_xy(247.559, 49.804), abs=1e-3)
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_preset_on_zha_group_without_saved_level_switches_on_first(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.zgroup',
+                         palette=['blue', 'lime'])
+    env.lamps['zgroup'].switched_off_elsewhere()
+    await env.hass.async_block_till_done()
+    await env.press('press', args=[256, 13, 0], settle=None)
+    calls = env.lamps['zgroup'].calls
+    assert calls[0] == ('on', {})
+    assert len(calls) == 2 and 'transition' not in calls[1][1] and 'brightness' not in calls[1][1]
+    assert calls[1][1]['xy_color'] == pytest.approx(color_util.color_hs_to_xy(247.559, 49.804), abs=1e-3)
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_recall_on_zha_group_without_saved_level_switches_on_first(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.zgroup',
+                         center_press_action='recall')
+    env.lamps['zgroup'].switched_off_elsewhere()
+    await env.hass.async_block_till_done()
+    await env.press('toggle', settle=None)
+    calls = env.lamps['zgroup'].calls
+    assert calls[0] == ('on', {}) and len(calls) == 2
+    assert 'transition' not in calls[1][1] and 'brightness' not in calls[1][1]
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_recall_on_zha_group_with_saved_level_keeps_the_fade(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.zgroup',
+                         center_press_action='recall')
+    await plain_off(env, 'zgroup')
+    await env.press('toggle', settle=None)
+    calls = env.lamps['zgroup'].calls
+    assert len(calls) == 1 and calls[0][1]['brightness'] == 64 and calls[0][1]['transition'] == 0.5
+    assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_lamp_without_zha_attributes_keeps_the_fade_alone(env):
+    await env.automation('hue_tap_dial_remote.yaml', remote=REMOTE, light_1='light.one',
+                         light_2='light.plain')
+    await plain_off(env, 'plain')
+    await env.press('button_2_press', settle=None, spacing=.15)
+    assert env.lamps['plain'].calls == [('on', {'transition': 1})]
+    await env.press('button_2_press', settle=None)
+    assert env.lamps['plain'].calls[-1] == ('off', {'transition': 1})
+
+
+async def test_single_zha_lamp_without_saved_level_keeps_its_fade(env):
+    await env.automation('ikea_on_off_switch.yaml', remote=REMOTE, light='light.zlamp')
+    env.lamps['zlamp'].switched_off_elsewhere()
+    await env.hass.async_block_till_done()
+    await env.press('on', cluster_id=6, endpoint_id=1, settle=None)
+    # ZHA sends a single lamp its own level: the fade is kept.
+    assert env.lamps['zlamp'].calls == [('on', {'transition': 1})]
+    assert env.state('zlamp').attributes['brightness'] == 64
+
+
+async def test_single_zha_lamp_after_plain_off_gets_its_saved_level(env):
+    await env.automation('ikea_on_off_switch.yaml', remote=REMOTE, light='light.zlamp')
+    await plain_off(env, 'zlamp')
+    await env.press('on', cluster_id=6, endpoint_id=1, settle=None)
+    assert env.lamps['zlamp'].calls == [('on', {'transition': 1, 'brightness': 64})]
+    assert env.state('zlamp').attributes['brightness'] == 64

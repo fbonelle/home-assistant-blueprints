@@ -516,17 +516,51 @@ actions:
       {{ {'effect': 'off'} if state_attr(lamp, 'effect') not in [none, 'off', 'none']
          and 'off' in (state_attr(lamp, 'effect_list') or []) else {} }}
     color_fade: "{{ {'transition': color_transition} if color_transition > 0 else {} }}"
+    # ZHA lamps and ZHA light groups expose off_with_transition and off_brightness, the level
+    # ZHA saved when it last switched the lamp off. ZHA reuses that level by itself only after
+    # a switch-off with a transition. After a plain switch-off (dashboard, voice, another
+    # automation), a switch-on with a transition and no brightness is sent at the lamp's own
+    # brightness, which a light group no longer has while off: the group comes on at full
+    # brightness. ZHA clears the saved level as soon as the lamp is switched on another way,
+    # so a level present while the lamp is off is still the level it had.
+    zha_lamp: "{{ state_attr(lamp, 'off_with_transition') is not none }}"
+    saved_level: >-
+      {% set saved = state_attr(lamp, 'off_brightness') %}
+      {{ saved | int if not lamp_on and zha_lamp and saved is number and 0 < saved <= 255 else 0 }}
+    # Brightness added to a command that switches an off ZHA lamp on without a level of its
+    # own: the saved level, sent with the usual fade.
+    wake_level: "{{ {'brightness': saved_level} if saved_level > 0 else {} }}"
+    # Off ZHA light group with no saved level: it is switched on without a fade, so each bulb
+    # resumes its own level; a color command then follows without a fade either. A single ZHA
+    # lamp keeps its level while off and needs no such care: it keeps its fade.
+    plain_wake: >-
+      {{ not lamp_on and zha_lamp and saved_level == 0
+         and state_attr(lamp, 'group_entities') is not none }}
+    # Data of a plain switch-on: frozen level during a hold transition, saved level for an off
+    # ZHA lamp, no fade for an off ZHA light group with no saved level, otherwise the fade.
+    switch_on: >-
+      {% if lamp_on %}{{ dict(hold_freeze, transition=0) if hold_freeze else fade }}
+      {% elif plain_wake %}{{ {} }}
+      {% else %}{{ dict(fade, **wake_level) }}{% endif %}
 - choose:
+  # Toggle: the direction is chosen from the state read above, so that a switch-on gets the
+  # same protection as « Turn on ».
   - conditions: "{{ action == 'toggle' }}"
     sequence:
-    - action: light.toggle
-      target: {entity_id: '{{ lamp }}'}
-      data: '{{ fade }}'
+    - if: '{{ lamp_on }}'
+      then:
+      - action: light.turn_off
+        target: {entity_id: '{{ lamp }}'}
+        data: '{{ fade }}'
+      else:
+      - action: light.turn_on
+        target: {entity_id: '{{ lamp }}'}
+        data: '{{ switch_on }}'
   - conditions: "{{ action == 'on' }}"
     sequence:
     - action: light.turn_on
       target: {entity_id: '{{ lamp }}'}
-      data: "{{ dict(hold_freeze, transition=0) if hold_freeze else fade }}"
+      data: '{{ switch_on }}'
   - conditions: "{{ action == 'off' or (action == 'toggle_level' and lamp_on) }}"
     sequence:
     - action: light.turn_off
@@ -563,10 +597,16 @@ actions:
     - if: '{{ not lamp_on and not recall_turns_on }}'
       then:
       - stop: Lamp off; the recall is not allowed to switch it on.
+    - if: '{{ plain_wake }}'
+      then:
+      - action: light.turn_on
+        target: {entity_id: '{{ lamp }}'}
+        data: {}
     - action: light.turn_on
       target: {entity_id: '{{ lamp }}'}
       data: >-
-        {{ dict(dict(dict(stop_effect, **color_fade), **hold_freeze), rgb_color=recall_color | map('int') | list) }}
+        {% set base = dict(stop_effect, **({} if plain_wake else color_fade)) %}
+        {{ dict(dict(dict(base, **hold_freeze), **wake_level), rgb_color=recall_color | map('int') | list) }}
   # Alternate: lamp off → on level; on below the high level → high level; already at the
   # high level → back to the on level.
   - conditions: "{{ action == 'alternate' }}"
@@ -617,6 +657,12 @@ actions:
   - if: '{{ colour_operation and not lamp_on and not colors_turn_on }}'
     then:
     - stop: Lamp off; color changes are not allowed to switch it on.
+  # Off ZHA light group with no saved level: switched on first, each bulb at its own level.
+  - if: '{{ colour_operation and plain_wake }}'
+    then:
+    - action: light.turn_on
+      target: {entity_id: '{{ lamp }}'}
+      data: {}
   - repeat:
       count: '{{ iterations }}'
       sequence:
@@ -659,10 +705,14 @@ actions:
                 {% set c = c if c is mapping and c.get('o') == owner else dict(m, v=1, o=owner) %}
                 lr1:{{ dict(c, h='', d='', s=0) | to_json }}
         - stop: Limit reached, lamp off or nothing to change; change finished.
+      # The first color command on an off lamp switches it on: with the saved level of an
+      # off ZHA lamp, or without a fade after the plain switch-on above.
       - action: light.turn_on
         target: {entity_id: '{{ lamp }}'}
         data: >-
-          {% set data = dict(request, transition=motion) if motion > 0 else request %}
+          {% set waking = repeat.index == 1 and colour_operation and not lamp_on %}
+          {% set data = dict(request, transition=motion) if motion > 0 and not (waking and plain_wake) else request %}
+          {% set data = dict(data, **wake_level) if waking else data %}
           {{ dict(data, **hold_freeze) if repeat.index == 1 and colour_operation and hold_freeze else data }}
       # Remembers the exact position in the palette, with the color and the context
       # observed right after the command.
