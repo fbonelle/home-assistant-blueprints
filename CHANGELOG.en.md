@@ -2,6 +2,15 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Home Assistant 2026.12.3 — 20 December 2026
+
+- The whole test suite passes with Home Assistant 2026.12.3: new blueprint versions.
+- Battery watch: 2026.12.3.0 (previously 2026.12.2.0).
+- Integration watchdog: 2026.12.3.0 (previously 2026.12.2.0).
+- Lighting remotes and automatic switch-off: 2026.12.3.0 (previously 2026.12.2.1).
+- Notification system: 2026.12.3.0 (previously 2026.12.2.0).
+- UPS watch: 2026.12.3.0 (previously 2026.12.2.0).
+
 ## Lighting 2026.12.2.1 — 2026-12-15
 
 - A ZHA light group switched on by a remote after a switch-off from the dashboard or a voice assistant no longer comes on at full brightness: the level ZHA saved at the switch-off is sent with the transition. Without a saved level, the lamp is switched on without a transition and resumes its own level.
