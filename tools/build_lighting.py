@@ -3,8 +3,8 @@
 plus the automatic switch-off blueprint.
 
 The shared engine (src/lighting/engine.yaml) is copied into every remote blueprint at
-build time, so Home Assistant runs self-contained blueprints with no shared script and
-no memory helper. No Python runs inside Home Assistant.
+build time, so Home Assistant runs self-contained blueprints with no shared script. The
+memory helper is an optional input. No Python runs inside Home Assistant.
 """
 from pathlib import Path
 import colorsys
@@ -288,7 +288,7 @@ def build_remote(key, model, engine, palette, version):
         'conditions': [{'condition': 'template', 'value_template': engine['condition']}],
         'actions': expand(engine['actions']),
     }
-    write(model['file'], blueprint, 'src/lighting/engine.yaml et src/lighting/models.yaml', '' if matter else REMOTE_NOTE)
+    write(model['file'], blueprint, 'src/lighting/engine.yaml and src/lighting/models.yaml', '' if matter else REMOTE_NOTE)
 
 
 def build():

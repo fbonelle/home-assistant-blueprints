@@ -2,8 +2,8 @@
 #
 # Home Assistant and the dependencies of its integrations (ical) are excluded: the
 # « Follow Home Assistant releases » workflow updates them, after all tests pass, together
-# with the blueprint versions. PyYAML is excluded too: Home Assistant pins an exact version,
-# so any other version cannot be installed next to it.
+# with the blueprint versions. PyYAML is not listed in the requirements: Home Assistant
+# installs the exact version it needs.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -19,7 +19,6 @@ updates:
     ignore:
       - dependency-name: homeassistant
       - dependency-name: ical
-      - dependency-name: PyYAML
     groups:
       test-tools:
         patterns: ['*']

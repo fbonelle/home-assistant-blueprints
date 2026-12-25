@@ -213,6 +213,11 @@ class Env:
         if spacing:
             await asyncio.sleep(spacing)
 
+    def last_run(self):
+        """Time recorded by Home Assistant for the last run, as a timestamp. A press dated from it
+        does not depend on the speed of the machine."""
+        return self.hass.states.get('automation.under_test').attributes['last_triggered'].timestamp()
+
     def state(self, name):
         return self.hass.states.get(f'light.{name}')
 
@@ -924,16 +929,18 @@ async def test_event_fields_render_as_plain_literals(env, name):
 
 async def test_tap_dial_drops_radio_duplicates(env):
     """Recorded on 15 November: button 2 received twice, 50 ms apart; then two rotation
-    reports of opposite directions 5 ms apart."""
+    reports of opposite directions 5 ms apart. The second report is dated from the first run,
+    so that a slow machine does not turn it into a new gesture."""
     await env.automation('hue_tap_dial_remote.yaml', remote=REMOTE, light_1='light.one',
                          light_2='light.two')
-    await env.press('button_2_press', settle=.05)
-    await env.press('button_2_press', settle=None, spacing=.15)
+    await env.press('button_2_press', settle=None)
+    await env.press('button_2_press', time_fired=env.last_run() + .05, settle=None)
     assert env.state('two').state == 'on' and len(env.lamps['two'].calls) == 1
     await env.lamps['two'].async_turn_on(brightness=round(20 * 2.55))
     await asyncio.sleep(.3)
-    await env.press('step_with_on_off', params={'step_mode': StepMode.Up, 'step_size': 111}, settle=.005)
-    await env.press('step_with_on_off', params={'step_mode': StepMode.Down, 'step_size': 26}, settle=None, spacing=.15)
+    await env.press('step_with_on_off', params={'step_mode': StepMode.Up, 'step_size': 111}, settle=None)
+    await env.press('step_with_on_off', params={'step_mode': StepMode.Down, 'step_size': 26},
+                    time_fired=env.last_run() + .005, settle=None)
     assert env.pct('two') == round(20 + 111 / 2.55)
 
 
