@@ -160,10 +160,20 @@ class BatteryEnv:
         await self.hass.services.async_call('todo', service, {'entity_id': MEMORY, **data}, blocking=True)
         await self.drain()
 
-    def notice(self):
+    def notice(self, configuration=False):
+        """The notification of the list, or the one of the configuration errors."""
         from homeassistant.components.persistent_notification import DOMAIN
         return next((n for n in self.hass.data.get(DOMAIN, {}).values()
-                     if n['notification_id'].startswith('battery_watch_')), None)
+                     if n['notification_id'].startswith('battery_watch_')
+                     and n['notification_id'].startswith('battery_watch_list_') is not configuration), None)
+
+    def record_notices(self):
+        """Messages of every persistent notification written from now on, rewrites included."""
+        from homeassistant.components.persistent_notification import async_register_callback
+        written = []
+        async_register_callback(self.hass, lambda update_type, notifications: written.extend(
+            n['message'] for n in notifications.values() if update_type in ['added', 'updated']))
+        return written
 
     async def close(self):
         await self.hass.async_stop()
@@ -287,6 +297,44 @@ async def test_silent_device_after_delay_and_no_repeat_when_flapping(env):
     assert len(env.sent) == 1 and len(await env.items()) == 1
 
 
+async def test_list_notification_is_not_rewritten_for_a_new_value(env):
+    """Seen on 17 and 18 December 2026: a silent device changed the text of the notification every
+    hour, and the relay to the phone sent it again each time, at night included."""
+    await env.run()
+    written = env.record_notices()
+    env.battery('sensor.remote_battery', 18)
+    for hours in range(7, 13):
+        env.battery('sensor.smoke_battery', 'unavailable', age=hours * 3600)
+        env.battery('sensor.remote_battery', 25 - hours)
+        await env.run(advance=0)
+    assert set(written) == {'• Remote battery — 18 %\n• Smoke battery — silent for 7 h'}
+    # The to-do list always shows the current values.
+    assert sorted(i['summary'] for i in await env.items()) == ['Remote battery — 13 %',
+                                                              'Smoke battery — silent for 12 h']
+    # A device that leaves the list, and the daily summary, refresh the notification.
+    env.battery('sensor.remote_battery', 100)
+    await env.run(advance=0)
+    assert env.notice()['message'] == '• Smoke battery — silent for 12 h'
+    env.battery('sensor.smoke_battery', 'unavailable', age=14 * 3600)
+    await env.run('summary', advance=0)
+    assert env.notice()['message'] == '• Smoke battery — silent for 14 h'
+
+
+async def test_configuration_alert_is_separate_and_cleared_once_solved(env):
+    await env.run()
+    env.battery('sensor.remote_battery', 10)
+    await env.run()
+    list_state = env.hass.states.get(MEMORY)
+    env.hass.states.async_set(MEMORY, 'unavailable', list_state.attributes)
+    await env.drain()
+    await env.run(advance=0)
+    assert env.notice(configuration=True) and 'Remote battery — 10 %' in env.notice()['message']
+    env.hass.states.async_set(MEMORY, list_state.state, list_state.attributes)
+    await env.drain()
+    await env.run(advance=0)
+    assert env.notice(configuration=True) is None and env.notice()
+
+
 async def test_binary_low_battery_alert(env):
     await env.run()
     env.battery('binary_sensor.leak_battery_low', 'on')
@@ -370,7 +418,7 @@ async def test_missing_list_reports_configuration(tmp_path):
         e.battery('sensor.remote_battery', 5)
         await e.run()
         assert e.sent == [] and await e.items() == []
-        assert 'Local To-do' in e.notice()['message']
+        assert 'Local To-do' in e.notice(configuration=True)['message'] and e.notice() is None
     finally:
         await e.close()
 

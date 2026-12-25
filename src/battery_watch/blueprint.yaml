@@ -168,7 +168,10 @@ blueprint:
           selector: {action: {}}
         persistent_notification:
           name: Keep a persistent notification up to date
-          description: Updated at every change of the list, removed when nothing is left to check.
+          description: >-
+            Written again when a battery enters or leaves the list, when an item is checked, and at
+            the time of the summary; removed when nothing is left to check. The to-do list always
+            shows the current values.
           default: true
           selector: {boolean: {}}
         notification_conditions:
@@ -217,7 +220,10 @@ actions:
     mode_run: >-
       {% if trigger is not defined or trigger.id is not defined or trigger.id is none %}manual
       {% else %}{{ trigger.id }}{% endif %}
+    # Two identifiers: a relay to the phone can ignore the list (« battery_watch_list_ »
+    # prefix) without hiding a configuration error.
     notification_id: '{{ "battery_watch_" ~ sha256(this.entity_id)[:12] }}'
+    list_notification_id: '{{ "battery_watch_list_" ~ sha256(this.entity_id)[:12] }}'
     errors: '@template:validation'
 - if: '{{ errors | count > 0 }}'
   then:
@@ -232,6 +238,9 @@ actions:
       level: warning
       message: '{{ this.entity_id }}: {{ errors | join(" ") }}'
   - stop: Invalid configuration; memory unchanged.
+# The settings are valid (again): their alert is over. No effect when there is none.
+- action: persistent_notification.dismiss
+  data: {notification_id: '{{ notification_id }}'}
 - action: todo.get_items
   target: {entity_id: '{{ memory_entity }}'}
   data:
@@ -255,7 +264,9 @@ actions:
         item: '{{ repeat.item.uid }}'
         rename: '{{ repeat.item.summary }}'
 - variables:
-    changed: '{{ (scan.new | count + scan.renames | count + scan.removals | count) > 0 }}'
+    # Devices entering or leaving the list. A new level or one more silent hour only changes the
+    # label of the item: rewriting the notification for it would send it to the phone each time.
+    changed: '{{ (scan.new | count + scan.removals | count) > 0 }}'
     battery_all: '{{ scan["items"] }}'
     battery_acknowledged: '{{ scan.acknowledged }}'
     battery_new: '{{ scan.new }}'
@@ -281,12 +292,12 @@ actions:
     then:
     - action: persistent_notification.create
       data:
-        notification_id: '{{ notification_id }}'
+        notification_id: '{{ list_notification_id }}'
         title: 'Batteries to check ({{ battery_count }})'
         message: '{{ summary_text }}'
     else:
     - action: persistent_notification.dismiss
-      data: {notification_id: '{{ notification_id }}'}
+      data: {notification_id: '{{ list_notification_id }}'}
 - if:
   - condition: template
     value_template: '{{ immediate and battery_new | count > 0 }}'

@@ -2,7 +2,7 @@
 
 [Français](battery_watch.md) · **English** · [Home](../README.en.md)
 
-Version **2026.12.3.0**. A standalone blueprint that reports each battery to replace as soon as it is detected, then sends a summary at the time you choose. No shared file or custom component is required.
+Version **2026.12.3.1**. A standalone blueprint that reports each battery to replace as soon as it is detected, then sends a summary at the time you choose. No shared file or custom component is required.
 
 ## Installation
 
@@ -54,7 +54,9 @@ Items added manually to the list are ignored: only those created by the automati
 
 At the selected time and days, the **Summary actions** receive the full list of batteries to check. The summary is only sent when something needs attention, unless **Also send the summary when everything is fine** is enabled. **Menu → Run actions** sends the summary immediately, which lets you test the actions.
 
-A Home Assistant persistent notification, specific to this automation, is updated whenever the list changes and removed when nothing needs attention. It can be disabled.
+A Home Assistant persistent notification, specific to this automation, is written again when a device enters or leaves the list, when an item is checked or unchecked, and at the time of the summary. It is removed when nothing needs attention. A lower level or one more silent hour does not rewrite it: the to-do list always shows the current values. It can be disabled (**Keep a persistent notification up to date**).
+
+Its ID starts with `battery_watch_list_`. With the relay of the [notification system](notification_system.en.md), adding this prefix to **Prefixes never forwarded** avoids receiving each battery twice on the phone, from the alert and from this notification. Configuration errors have another ID and are still sent.
 
 **Extra conditions for sending the alerts and the summary** (for example: someone is home) apply to the alerts and the summary. The memory and the persistent notification stay up to date even when these conditions fail; a device detected meanwhile is added to the list and not reported a second time.
 

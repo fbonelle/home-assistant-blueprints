@@ -196,7 +196,7 @@ fields:
       text: {}
   sound_name:
     name: iOS sound (mobile app)
-    description: « none » makes the notification silent.
+    description: « none » makes the notification silent, except a critical one, which always rings.
     default: default
     selector:
       text: {}
@@ -385,10 +385,16 @@ sequence:
                   notification_id: "{{ notif_uid }}"
           - variables:
               ha_data: >
+                {#- « none » must be a bare text: the iOS app and its push server do not recognise
+                    it inside a mapping, where iOS looks for a sound file called « none », finds
+                    nothing and plays its default sound. -#}
+                {% set silent = sound_name | string | lower | trim == 'none' %}
                 {% if is_critical | default(false) | bool %}
-                  {% set sound_dict = {"name": sound_name, "critical": 1, "volume": 1.0} %}
+                  {% set sound = {"name": 'default' if silent else sound_name, "critical": 1, "volume": 1.0} %}
+                {% elif silent %}
+                  {% set sound = 'none' %}
                 {% else %}
-                  {% set sound_dict = {"name": sound_name} %}
+                  {% set sound = {"name": sound_name} %}
                 {% endif %}
                 {% set p = {
                   "group": group_tag,
@@ -397,7 +403,7 @@ sequence:
                   "clickAction": link,
                   "color": color_hex,
                   "subtitle": subtitle,
-                  "push": {"sound": sound_dict}
+                  "push": {"sound": sound}
                 } %}
                 {#- `push` and `subtitle` are read by iOS only. The keys below are the
                     Android equivalent; both sets coexist, each platform ignoring the other.

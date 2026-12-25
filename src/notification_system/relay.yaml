@@ -127,8 +127,9 @@ triggers:
   # `current` is never sent to automations (only to interface clients): only notifications
   # created after the automation was loaded are seen. Persistent notifications do not
   # survive a restart, and integrations create theirs again after start-up. `updated` is
-  # kept: a notification republished with a changed content carries new information; with
-  # identical content, the dispatcher's duplicate filter absorbs it.
+  # kept: a notification republished with a changed content carries new information. The
+  # dispatcher is told that it was still on screen (data.rewritten), and drops it when its
+  # text has not changed.
   - trigger: persistent_notification
     update_type: [added, updated]
     id: relay
@@ -171,13 +172,15 @@ actions:
               data:
                 skip_trace: true
                 notif_id: "{{ notification_id }}"
+                rewritten: "{{ trigger.update_type == 'updated' }}"
       # Clearing on the phone. The tag applies the SAME idempotent normalisation as the send
-      # to the mobile app, otherwise the 1:1 match breaks. A notification dismissed
-      # automatically was never sent: nothing to clear.
+      # to the mobile app, otherwise the 1:1 match breaks. A notification ignored or dismissed
+      # automatically was never sent: nothing to clear. Those of the dispatcher itself are on the
+      # phone, whatever the prefixes chosen.
       - conditions:
           - condition: template
             value_template: >
-              {{ trigger.id == 'removed' and not auto_dismissed
+              {{ trigger.id == 'removed' and (own_notification or not (ignored or auto_dismissed))
                  and clear_service | default('') | string | trim != '' }}
         sequence:
           - action: "{{ clear_service }}"

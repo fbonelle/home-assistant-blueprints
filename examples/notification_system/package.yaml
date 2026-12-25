@@ -14,10 +14,9 @@ input_boolean:
     name: Text-to-speech muted
     icon: mdi:volume-mute
 
-# Duplicate filter memory of the dispatcher: up to 10 slots « <epoch>:<truncated md5> »
-# separated by « | », that is 219 characters. `max: 255` is required: the default of a
-# Text helper is 100 characters, which would cut the memory down to 4 slots with no
-# visible error.
+# Duplicate filter memory of the dispatcher: up to 10 slots of 21 to 26 characters separated by
+# « | ». `max: 255` is recommended: the default of a Text helper is 100 characters, which would
+# cut the memory down to 4 slots with no visible error.
 input_text:
   notify_dedup_slots:
     name: Notifications — duplicate filter memory

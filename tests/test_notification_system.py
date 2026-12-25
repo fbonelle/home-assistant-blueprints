@@ -7,6 +7,7 @@ real components. Only the outbound services (mobile app, ntfy, SMTP, speech, vol
 the logbook) are recording doubles; a double can be switched to fail like an unreachable provider.
 """
 import asyncio
+import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -48,7 +49,7 @@ OUTBOUND = {
 
 
 class NotifyEnv:
-    async def setup(self, path, sender=None, dispatcher=None, tts=None, relay=None, before_start=None):
+    async def setup(self, path, sender=None, dispatcher=None, tts=None, relay=None, before_start=None, memory_max=255):
         # Wednesday 11 November 2026, 10:00 in Paris: daytime, outside the night window.
         self.now = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
         self.hass = core.HomeAssistant(str(path))
@@ -69,7 +70,7 @@ class NotifyEnv:
         for component in ['persistent_notification', 'system_log', 'logger', 'input_text', 'input_boolean']:
             config = {}
             if component == 'input_text':
-                config = {'input_text': {'notify_dedup_slots': {'max': 255}}}
+                config = {'input_text': {'notify_dedup_slots': {'max': memory_max}}}
             if component == 'input_boolean':
                 config = {'input_boolean': {'tts_muted': {}}}
             assert await async_setup_component(self.hass, component, config)
@@ -201,7 +202,9 @@ async def test_night_is_silent_and_target_all_uses_family(env):
     await env.notify(title='Door', message='Open', target='all')
     assert env.sent('notify.mobile_app_my_phone') == []
     [push] = env.sent('notify.family')
-    assert push['data']['push'] == {'sound': {'name': 'none'}}
+    # The iOS app and its push server only recognise the bare text « none »: inside a mapping it
+    # would be the name of a missing sound file, for which iOS plays its default sound.
+    assert push['data']['push'] == {'sound': 'none'}
 
 
 async def test_family_falls_back_to_main_phone_when_not_configured(tmp_path):
@@ -221,7 +224,7 @@ async def test_critical_pierces_silence_emails_and_speaks(env):
                      entity_id='binary_sensor.fuite_cave')
     [push] = env.sent('notify.mobile_app_my_phone')
     data = push['data']
-    assert data['push'] == {'sound': {'name': 'none', 'critical': 1, 'volume': 1.0}}
+    assert data['push'] == {'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}
     assert data['priority'] == 'high' and data['ttl'] == 0 and data['channel'] == 'Critical alert'
     assert data['url'] == '/history?entity_id=binary_sensor.fuite_cave' and data['color'] == '#D32F2F'
     [mail] = env.sent('smtp.send_message')
@@ -234,6 +237,35 @@ async def test_critical_pierces_silence_emails_and_speaks(env):
     assert speakers == ['media_player.cuisine', 'media_player.salon']
     assert env.sent('tts.speak')[0]['message'] == 'Leak. Water detected in the cellar'
     assert env.sent('media_player.volume_set') == [] and env.sent('scene.create') == []
+
+
+async def test_levels_that_ring_at_night_are_configurable(tmp_path):
+    e = await make(tmp_path, dispatcher={'night_sound_levels': ['critical', 'warning']})
+    try:
+        e.now = datetime(2026, 11, 11, 23, 0, tzinfo=UTC)
+        for level in ['info', 'warning', 'critical']:
+            await e.notify(title='Night', message=level, level=level)
+        sounds = [c['data']['push']['sound'] for c in e.sent('notify.mobile_app_my_phone')]
+        assert sounds == ['none', {'name': 'default'}, {'name': 'default', 'critical': 1, 'volume': 1.0}]
+    finally:
+        await e.close()
+
+
+async def test_critical_always_rings_even_when_called_silent(env):
+    await env.hass.services.async_call('script', 'notify_send_channel', {
+        'channel': 'mobile', 'title': 'Leak', 'message': 'Cellar', 'is_critical': True, 'sound_name': 'none'},
+        blocking=True)
+    [push] = env.sent('notify.mobile_app_my_phone')
+    assert push['data']['push'] == {'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}
+
+
+async def test_ntfy_fallback_follows_the_night_rule(env):
+    env.failing.add('ntfy.publish')
+    await env.notify(title='Backup', message='Failed by day', level='technical')
+    env.now = datetime(2026, 11, 11, 23, 0, tzinfo=UTC)
+    await env.notify(title='Backup', message='Failed at night', level='technical')
+    sounds = [c['data']['push']['sound'] for c in env.sent('notify.mobile_app_my_phone')]
+    assert sounds == [{'name': 'default'}, 'none']
 
 
 async def test_warning_speaks_by_day_only_when_someone_is_home(env):
@@ -391,6 +423,28 @@ async def test_duplicates_are_dropped_inside_the_window(env, caplog):
     assert len(env.hass.states.get('input_text.notify_dedup_slots').state) <= 255
 
 
+async def test_fingerprint_made_only_of_digits_is_still_a_duplicate(env):
+    """Home Assistant turns a rendered text made only of digits into a number."""
+    message = next(m for m in (f'Message {i}' for i in range(10000))
+                   if (h := hashlib.md5(f'info::Door::{m}'.encode()).hexdigest()[:10]).isdigit() and h[0] != '0')
+    await env.notify(title='Door', message=message)
+    await env.notify(advance=60, title='Door', message=message)
+    assert len(env.sent('notify.mobile_app_my_phone')) == 1
+
+
+async def test_memory_fits_a_helper_shorter_than_recommended(tmp_path):
+    """A value longer than the helper would be refused: nothing would be remembered any more."""
+    e = await make(tmp_path, memory_max=50)
+    try:
+        for i in range(4):
+            await e.notify(advance=1, title='Door', message=f'Open {i}')
+        await e.notify(advance=1, title='Door', message='Open 3')
+        assert len(e.sent('notify.mobile_app_my_phone')) == 4
+        assert 21 <= len(e.hass.states.get('input_text.notify_dedup_slots').state) <= 50
+    finally:
+        await e.close()
+
+
 async def test_corrupt_memory_never_suppresses(env):
     await env.hass.services.async_call('input_text', 'set_value', {
         'entity_id': 'input_text.notify_dedup_slots', 'value': 'garbage|12:|:abc|x:y'}, blocking=True)
@@ -456,6 +510,60 @@ async def test_relay_levels_and_one_to_one_dismiss(env):
     assert [p['title'] for p in env.sent('ntfy.publish')] == ['📡 Network']
 
 
+def pushes(env):
+    """Messages received by the phone, without the orders to clear a notification."""
+    return [c['message'] for c in env.sent('notify.mobile_app_my_phone') if c['message'] != 'clear_notification']
+
+
+async def test_notification_rewritten_with_the_same_text_is_sent_once(env):
+    """A check that runs every 5 minutes writes its unchanged configuration alert again each time."""
+    for _ in range(24):
+        await create(env, 'watchdog_configuration', 'Integration watchdog unavailable', 'Wrong setting')
+        env.now += timedelta(seconds=301)
+    assert pushes(env) == ['Wrong setting']
+    # Still on screen after a day: one reminder.
+    env.now += timedelta(hours=23)
+    await create(env, 'watchdog_configuration', 'Integration watchdog unavailable', 'Wrong setting')
+    assert pushes(env) == ['Wrong setting', 'Wrong setting']
+
+
+async def test_notification_rewritten_with_another_text_is_sent_at_once(env):
+    for text in ['1 update', '2 updates', '1 update']:
+        await create(env, 'updates', 'Updates', text)
+        env.now += timedelta(seconds=301)
+    # The phone shows the text of the notification, even when it goes back to an earlier one.
+    assert pushes(env) == ['1 update', '2 updates', '1 update']
+    # Quick alternation stays limited to one message of each text per window.
+    for i in range(10):
+        await create(env, 'updates', 'Updates', ['3 updates', '4 updates'][i % 2])
+        env.now += timedelta(seconds=10)
+    assert pushes(env)[3:] == ['3 updates', '4 updates']
+
+
+async def test_notification_dismissed_then_created_again_is_sent_again(env):
+    await create(env, 'boiler', 'Boiler', 'Pressure low')
+    env.now += timedelta(seconds=301)
+    await dismiss(env, 'boiler')
+    await create(env, 'boiler', 'Boiler', 'Pressure low')
+    assert pushes(env) == ['Pressure low', 'Pressure low']
+
+
+async def test_two_notifications_with_the_same_text_do_not_wake_each_other(env):
+    for _ in range(12):
+        await create(env, 'watchdog_a', 'Integration watchdog unavailable', 'Wrong setting')
+        await create(env, 'watchdog_b', 'Integration watchdog unavailable', 'Wrong setting')
+        env.now += timedelta(seconds=301)
+    assert pushes(env) == ['Wrong setting', 'Wrong setting']
+
+
+async def test_messages_of_other_automations_do_not_reset_a_rewritten_notification(env):
+    for i in range(12):
+        await create(env, 'watchdog_configuration', 'Integration watchdog unavailable', 'Wrong setting')
+        await env.notify(advance=301, title='Washing machine', message=f'Cycle {i}')
+    assert pushes(env).count('Wrong setting') == 1
+    assert len(env.hass.states.get('input_text.notify_dedup_slots').state) <= 255
+
+
 async def test_relay_never_loops_on_its_own_notifications(env):
     await env.notify(title='Washing machine', message='Finished')
     assert len(env.sent('notify.mobile_app_my_phone')) == 1
@@ -469,6 +577,9 @@ async def test_relay_ignored_and_dismissed_prefixes(tmp_path):
     try:
         await create(e, 'silent_1', '⚠️ Muted alert')
         assert e.sent('notify.mobile_app_my_phone') == [] and 'silent_1' in e.notifications()
+        # Never sent, so nothing to clear on the phone.
+        await dismiss(e, 'silent_1')
+        assert e.sent('notify.mobile_app_my_phone') == []
         await create(e, 'capfile_energy_manual_01ABC', 'Capfile — Set up the Energy dashboard')
         assert 'capfile_energy_manual_01ABC' not in e.notifications()
         # Never sent, so nothing to clear on the phone either.

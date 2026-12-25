@@ -2,7 +2,7 @@
 
 **Français** · [English](battery_watch.en.md) · [Accueil](../README.md)
 
-Version **2026.12.3.0**. Un blueprint autonome qui signale tout de suite chaque pile ou batterie à remplacer, puis envoie un récapitulatif à l’heure choisie. Aucun fichier commun ni composant personnalisé n’est nécessaire. Le formulaire et les messages du blueprint sont en anglais ; ce guide cite ses libellés tels qu’ils apparaissent.
+Version **2026.12.3.1**. Un blueprint autonome qui signale tout de suite chaque pile ou batterie à remplacer, puis envoie un récapitulatif à l’heure choisie. Aucun fichier commun ni composant personnalisé n’est nécessaire. Le formulaire et les messages du blueprint sont en anglais ; ce guide cite ses libellés tels qu’ils apparaissent.
 
 ## Installation
 
@@ -54,7 +54,9 @@ Les éléments ajoutés à la main dans la liste sont ignorés : seuls ceux cré
 
 À l’heure et aux jours choisis, les **Summary actions** reçoivent la liste complète des piles à vérifier. Le récapitulatif n’est envoyé que s’il y a quelque chose à signaler, sauf si l’option **Also send the summary when everything is fine** est active. **Menu → Exécuter les actions** envoie le récapitulatif immédiatement, ce qui permet de tester les actions.
 
-Une notification persistante Home Assistant, propre à cette automatisation, est mise à jour à chaque changement de la liste et retirée lorsque plus rien n’est à vérifier. Elle peut être désactivée (**Keep a persistent notification up to date**).
+Une notification persistante Home Assistant, propre à cette automatisation, est réécrite quand un appareil entre dans la liste ou en sort, quand un élément est coché ou décoché, et à l’heure du récapitulatif. Elle est retirée lorsque plus rien n’est à vérifier. Un niveau qui baisse ou une heure d’indisponibilité de plus ne la réécrit pas : la liste de tâches, elle, montre toujours les valeurs actuelles. Elle peut être désactivée (**Keep a persistent notification up to date**).
+
+Son identifiant commence par `battery_watch_list_`. Avec le relais du [système de notifications](notification_system.md), ajouter ce préfixe à **Prefixes never forwarded** évite de recevoir chaque pile deux fois sur le téléphone, par l’alerte et par cette notification. Les erreurs de configuration ont un autre identifiant et restent envoyées.
 
 Les conditions supplémentaires, **Extra conditions for sending the alerts and the summary** (par exemple : personne à la maison) s’appliquent aux alertes et au récapitulatif. La mémoire et la notification persistante restent à jour même lorsque ces conditions échouent ; un appareil détecté pendant ce temps est ajouté à la liste et n’est pas signalé une seconde fois.
 

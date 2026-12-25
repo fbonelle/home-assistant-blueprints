@@ -2,6 +2,13 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Notification system 2026.12.3.1 — Battery watch 2026.12.3.1 — 2026-12-25
+
+- Notifications: at night, messages really arrive without a sound on iPhone. The word `none` was sent in a form the iOS app does not recognise. The new **Levels that ring at night** setting chooses the levels that ring anyway (`critical` by default); `critical` always rings. The ntfy fallback follows the same rule.
+- Notifications: a persistent notification written again with the same text while it is still on screen is no longer sent to the phone at every check, but once a day at most.
+- Notifications: a message whose fingerprint contains only digits no longer escapes the duplicate filter, the memory adapts to the length of the helper, and dismissing a notification ignored by the relay no longer sends a clearing order to the phone.
+- Battery watch: the persistent notification of the list is no longer rewritten for each additional silent hour or lower level. Its ID now starts with `battery_watch_list_`, separate from the one of configuration errors, which disappear as soon as the settings are corrected.
+
 ## Home Assistant 2026.12.3 — 20 December 2026
 
 - The whole test suite passes with Home Assistant 2026.12.3: new blueprint versions.
