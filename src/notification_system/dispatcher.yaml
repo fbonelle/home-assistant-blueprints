@@ -10,6 +10,8 @@ blueprint:
     sender » script, which isolates each channel. Create this script with the identifier you
     want (for example notify_dispatch_global): its fields title, message, level, target,
     entity_id, tts and data form the interface called by automations.
+    The caller only waits for one channel: the extra copies of a message (ntfy or e-mail when
+    the mobile app is served too) leave in the background.
     Guide: https://github.com/fbonelle/home-assistant-blueprints/blob/main/docs/notification_system.en.md
   domain: script
   homeassistant:
@@ -58,7 +60,8 @@ blueprint:
           name: Fall back to the mobile app when ntfy fails
           description: >-
             When the ntfy send fails, the message goes to the mobile app, with the title
-            prefixed by « 🚨 FALLBACK NTFY: ».
+            prefixed by « 🚨 FALLBACK NTFY: ». Does not concern the levels already sent to the
+            mobile app.
           default: true
           selector:
             boolean: {}
@@ -80,6 +83,11 @@ blueprint:
           name: Default ntfy tags
           description: ntfy emoji tags when the message gives none (data.tags).
           default: [hammer_and_wrench, server]
+          selector:
+            object: {}
+        ntfy_critical_tags:
+          name: Default ntfy tags of a critical message
+          default: [rotating_light]
           selector:
             object: {}
     links:
@@ -188,9 +196,7 @@ blueprint:
           default: 10
           selector:
             number: {min: 1, max: 11, step: 1, mode: box}
-# Entry point of every notification: the default limit of 10 runs would be felt here first,
-# all the more since the dispatcher waits for the e-mail to return (SMTP takes several
-# seconds).
+# Entry point of every notification: the default limit of 10 runs would be felt here first.
 mode: parallel
 max: 25
 icon: mdi:call-split
@@ -208,6 +214,7 @@ fields:
         multiline: true
   level:
     name: Level
+    description: An unknown level is handled as « warning » and reported in the log.
     default: info
     selector:
       select:
@@ -233,8 +240,8 @@ fields:
   data:
     name: Advanced data
     description: >-
-      click (link), icon (ntfy icon), snapshot_file (image), actions (buttons), priority and
-      tags (ntfy), html (added to the e-mail), notif_id (identifier), skip_trace (no
+      click (link), icon (ntfy icon), snapshot_file (image), actions (buttons), priority
+      (ntfy, 5 for a critical message, otherwise 3) and tags (ntfy), html (added to the e-mail), notif_id (identifier), skip_trace (no
       persistent notification), rewritten (set by the relay: a notification still on screen was
       written again).
     default: {}
@@ -249,6 +256,7 @@ variables:
   email_levels: !input email_levels
   logbook_levels: !input logbook_levels
   ntfy_tags: !input ntfy_tags
+  ntfy_critical_tags: !input ntfy_critical_tags
   domain_url: !input home_url
   default_link: !input default_link
   technical_link: !input technical_link
@@ -271,9 +279,12 @@ sequence:
   - variables:
       title: "{{ title | default('', true) }}"
       message: "{{ message | default('', true) }}"
+      level_asked: "{{ level | default('info', true) | string | lower | trim }}"
+      # An unknown level (« error », a typing mistake) becomes a warning: as « info », a failure
+      # would arrive among ordinary messages, with nothing to show it.
       level: >
         {% set l = level | default('info', true) | string | lower | trim %}
-        {{ l if l in ['info', 'warning', 'critical', 'technical'] else 'info' }}
+        {{ l if l in ['info', 'warning', 'critical', 'technical'] else 'warning' }}
       target: "{{ target | default('main', true) }}"
       tts: "{{ tts | default(false) | bool }}"
       sdata: "{{ data if data is defined and data is mapping else {} }}"
@@ -288,6 +299,13 @@ sequence:
       send_ha: "{{ level in mobile_levels }}"
       send_ntfy: "{{ level in ntfy_levels }}"
       send_email: "{{ level in email_levels }}"
+      # The dispatcher waits for one channel only, the one that tells whether the message got
+      # through (duplicate memory, fallback): the mobile app, otherwise ntfy, otherwise the
+      # e-mail. The other channels are extra copies, started without waiting: an SMTP server that
+      # does not answer (60 s) must not hold back the caller, for example a fire alarm that
+      # opens the shutters next.
+      ntfy_is_extra: "{{ send_ntfy and send_ha }}"
+      email_is_extra: "{{ send_email and (send_ha or send_ntfy) }}"
       # Text-to-speech: the « always read » levels are unconditional, `tts: true` forces the
       # reading whatever the level, and the « presence » levels are read only by day when
       # someone is home. Without this filter, the spontaneous Home Assistant messages
@@ -400,6 +418,27 @@ sequence:
         {% endfor %}
         {{ ns.age }}
       is_duplicate: "{{ (dedup_match_age | int(-1)) >= 0 }}"
+  # Messages for the sender script, written once whether the channel is awaited or not.
+  - variables:
+      ntfy_message: >
+        {{ {'channel': 'ntfy',
+            'title': title | string,
+            'message': message | string,
+            'click_url': app_url,
+            'icon_url': icon_url,
+            'attach_file': attach_url,
+            'is_critical': level == 'critical',
+            'priority': sdata.get('priority', 5 if level == 'critical' else 3) | int(3),
+            'tags': sdata.get('tags', ntfy_critical_tags if level == 'critical' else ntfy_tags),
+            'actions': actions} }}
+      email_message: >
+        {{ {'channel': 'email',
+            'title': title | string,
+            'message': message | string,
+            'click_url': web_url,
+            'color_hex': color_hex,
+            'attach_file': attach_media,
+            'extra_html': sdata.get('html', '') | string} }}
   # Immediate exit on a duplicate, BEFORE any send and before any persistent
   # notification: no channel is used.
   - if:
@@ -423,6 +462,38 @@ sequence:
       - stop: Duplicate dropped
   - if:
       - condition: template
+        value_template: "{{ level_asked != level }}"
+    then:
+      - action: system_log.write
+        continue_on_error: true
+        data:
+          level: warning
+          logger: notification_system
+          message: >-
+            [Dispatcher] Unknown level « {{ level_asked }} » handled as warning: {{ title }}
+  # Extra copies, before anything that waits.
+  - if:
+      - condition: template
+        value_template: "{{ ntfy_is_extra }}"
+    then:
+      - action: script.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ sender_script }}"
+        data:
+          variables: "{{ ntfy_message }}"
+  - if:
+      - condition: template
+        value_template: "{{ email_is_extra }}"
+    then:
+      - action: script.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ sender_script }}"
+        data:
+          variables: "{{ email_message }}"
+  - if:
+      - condition: template
         value_template: "{{ level in logbook_levels }}"
     then:
       # Same event as logbook.log; delivery also works when Logbook is disabled.
@@ -438,23 +509,14 @@ sequence:
       # ======================================================================
       - if:
           - condition: template
-            value_template: "{{ send_ntfy }}"
+            value_template: "{{ send_ntfy and not ntfy_is_extra }}"
         then:
           # Call of the sender script: an error stops the called script, and
           # continue_on_error catches it here. A missing « success » signals the failure.
           - action: "{{ sender_script }}"
             continue_on_error: true
             response_variable: ntfy_result
-            data:
-              channel: ntfy
-              title: "{{ title }}"
-              message: "{{ message }}"
-              click_url: "{{ app_url }}"
-              icon_url: "{{ icon_url }}"
-              attach_file: "{{ attach_url }}"
-              priority: "{{ sdata.get('priority', 3) | int(3) }}"
-              tags: "{{ sdata.get('tags', ntfy_tags) }}"
-              actions: "{{ actions }}"
+            data: "{{ ntfy_message }}"
           - if: "{{ ntfy_result is mapping and ntfy_result.status == 'success' }}"
             then:
             - &remember_delivery
@@ -558,19 +620,12 @@ sequence:
       # ======================================================================
       - if:
           - condition: template
-            value_template: "{{ send_email }}"
+            value_template: "{{ send_email and not email_is_extra }}"
         then:
           - action: "{{ sender_script }}"
             continue_on_error: true
             response_variable: email_result
-            data:
-              channel: email
-              title: "{{ title }}"
-              message: "{{ message }}"
-              click_url: "{{ web_url }}"
-              color_hex: "{{ color_hex }}"
-              attach_file: "{{ attach_media }}"
-              extra_html: "{{ sdata.get('html', '') }}"
+            data: "{{ email_message }}"
           - if: "{{ email_result is mapping and email_result.status == 'success' }}"
             then:
             - *remember_delivery
@@ -586,7 +641,7 @@ sequence:
                   level: warning
                   logger: notification_system
                   message: >-
-                    [Dispatcher] E-mail failed; the other channels were served.
+                    [Dispatcher] E-mail failed.
       # ======================================================================
       # TEXT-TO-SPEECH
       # Started without waiting (script.turn_on): the text-to-speech script is queued and

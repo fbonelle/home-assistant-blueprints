@@ -8,7 +8,7 @@
 # (script.notify_dispatch_global).
 # ==============================================================================
 
-# Mute switch of text-to-speech.
+# Mute switch of text-to-speech (critical messages are read anyway).
 input_boolean:
   tts_muted:
     name: Text-to-speech muted
@@ -34,6 +34,8 @@ script:
         family_service: notify.family
         default_link: /lovelace/0
         ntfy_entity: notify.ntfy_technical
+        # Optional: separate topic, used once « critical » is added to ntfy_levels below.
+        # ntfy_critical_entity: notify.ntfy_urgent
         email_entity: notify.smtp_alerts
         home_url: https://ha.example.org
   # Entry point called by every automation.
@@ -47,6 +49,7 @@ script:
         dedup_memory: input_text.notify_dedup_slots
         home_url: https://ha.example.org
         default_link: /lovelace/0
+        # ntfy_levels: [technical, critical]
   tts_engine:
     alias: Notifications — Text-to-speech
     use_blueprint:

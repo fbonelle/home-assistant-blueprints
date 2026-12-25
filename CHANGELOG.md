@@ -2,6 +2,14 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Notification system 2026.12.3.2 — 2026-12-25
+
+- Alerte critique : elle est lue à voix haute même quand la lecture vocale est coupée. Le nouveau réglage **Levels read even when muted** choisit ces niveaux.
+- Alerte critique : elle peut aussi partir vers un sujet ntfy réservé (**ntfy entity of critical messages**), en priorité maximale, en ajoutant `critical` à **Levels sent to ntfy**. Un push refusé par le service de l’application mobile ne remonte pas au script : deux canaux valent mieux qu’une bascule.
+- Un serveur SMTP qui ne répond pas ne retarde plus l’automatisation appelante : le répartiteur n’attend qu’un canal, les copies partent en arrière-plan.
+- Un niveau inconnu, par exemple `error`, est traité en `warning` et signalé dans le journal, au lieu d’arriver en `info` sans trace.
+- Un échec de ntfy ne renvoie plus un message que l’application mobile a déjà reçu.
+
 ## Lighting 2026.12.3.1 — Battery watch 2026.12.3.2 — UPS watch 2026.12.3.2 — 2026-12-25
 
 - Éclairage : une lampe ou un groupe ZHA éteint au niveau 1 se rallume au niveau 2. En Zigbee, le niveau 1 éteint de nombreuses lampes.

@@ -383,7 +383,95 @@ async def test_email_failure_is_logged_and_mobile_still_sent(env):
     env.failing.add('smtp.send_message')
     await env.notify(title='Fire', message='Smoke', level='critical')
     assert len(env.sent('smtp.send_message')) == 1 and len(env.sent('notify.mobile_app_my_phone')) == 1
-    assert any('E-mail failed' in line for line in env.logs())
+    # Extra copy, sent in the background: Home Assistant itself logs the failure of the sender script.
+    assert any('smtp.send_message unreachable' in line for line in env.logs())
+
+
+async def test_failure_of_the_only_channel_is_logged_and_can_be_retried(tmp_path):
+    e = await make(tmp_path, dispatcher={'mobile_levels': ['info'], 'email_levels': ['warning']})
+    try:
+        e.failing.add('smtp.send_message')
+        await e.notify(title='Boiler', message='Off', level='warning')
+        assert any('E-mail failed' in line for line in e.logs())
+        e.failing.clear()
+        await e.notify(advance=1, title='Boiler', message='Off', level='warning')
+        await e.notify(advance=1, title='Boiler', message='Off', level='warning')
+        assert len(e.sent('smtp.send_message')) == 2  # one failure, one success, then a duplicate
+    finally:
+        await e.close()
+
+
+async def test_extra_copies_never_hold_back_the_caller(tmp_path):
+    """An SMTP server that does not answer and an ntfy entity awaited at start-up must not delay a
+    critical caller, for example a fire alarm that opens the shutters after the notification."""
+    e = await make(tmp_path, dispatcher={'ntfy_levels': ['technical', 'critical']})
+    release = asyncio.Event()
+
+    async def hanging(call):
+        await release.wait()
+        e.calls['smtp.send_message'].append(dict(call.data))
+    try:
+        e.hass.services.async_register('smtp', 'send_message', hanging)
+        e.hass.states.async_set('notify.ntfy_technical', 'unavailable')
+        await asyncio.wait_for(e.hass.services.async_call('script', DISPATCH, {
+            'title': 'Fire', 'message': 'Smoke', 'level': 'critical'}, blocking=True), 2)
+        assert len(e.sent('notify.mobile_app_my_phone')) == 1
+        assert e.sent('smtp.send_message') == [] and e.sent('ntfy.publish') == []
+        # Both leave as soon as their provider answers.
+        e.hass.states.async_set('notify.ntfy_technical', 'unknown')
+        release.set()
+        await e.drain()
+        assert len(e.sent('smtp.send_message')) == 1 and len(e.sent('ntfy.publish')) == 1
+        # No fallback: the phone already has the message.
+        assert len(e.sent('notify.mobile_app_my_phone')) == 1
+    finally:
+        release.set()
+        await e.close()
+
+
+async def test_critical_uses_its_own_ntfy_topic_at_the_highest_priority(tmp_path):
+    e = await make(tmp_path, dispatcher={'ntfy_levels': ['technical', 'critical']},
+                   sender={'ntfy_critical_entity': 'notify.ntfy_urgent'})
+    try:
+        e.hass.states.async_set('notify.ntfy_urgent', 'unknown')
+        await e.notify(title='Leak', message='Cellar: \'water\' & "mud"\nSecond line', level='critical')
+        await e.notify(title='Backup', message='Done', level='technical')
+        urgent, technical = e.sent('ntfy.publish')
+        assert (urgent['entity_id'], urgent['priority'], urgent['tags']) == ('notify.ntfy_urgent', 5, ['rotating_light'])
+        assert urgent['message'] == 'Cellar: \'water\' & "mud"\nSecond line'
+        assert (technical['entity_id'], technical['priority']) == ('notify.ntfy_technical', 3)
+        assert technical['tags'] == ['hammer_and_wrench', 'server']
+        # The call still decides when it gives its own values.
+        await e.notify(title='Leak', message='Again', level='critical', data={'priority': 4, 'tags': ['droplet']})
+        assert (e.sent('ntfy.publish')[-1]['priority'], e.sent('ntfy.publish')[-1]['tags']) == (4, ['droplet'])
+    finally:
+        await e.close()
+
+
+async def test_critical_ntfy_failure_does_not_repeat_the_message_on_the_phone(tmp_path):
+    e = await make(tmp_path, dispatcher={'ntfy_levels': ['technical', 'critical']})
+    try:
+        e.failing.add('ntfy.publish')
+        await e.notify(title='Leak', message='Cellar', level='critical')
+        assert [c['title'] for c in e.sent('notify.mobile_app_my_phone')] == ['Leak']
+        assert any('ntfy.publish unreachable' in line for line in e.logs())
+    finally:
+        await e.close()
+
+
+@pytest.mark.parametrize('level', ['error', 'Criticall'])
+async def test_unknown_level_is_a_warning_and_is_reported(env, level):
+    await env.notify(title='GitOps', message='Agent unreachable', level=level)
+    [push] = env.sent('notify.mobile_app_my_phone')
+    assert push['data']['group'] == 'ha_warning'
+    assert any(f'Unknown level « {level.lower()} »' in line for line in env.logs())
+
+
+@pytest.mark.parametrize('level', [None, '', 'info', ' Info '])
+async def test_missing_or_known_level_reports_nothing(env, level):
+    await env.notify(title='Door', message='Open', **({} if level is None else {'level': level}))
+    [push] = env.sent('notify.mobile_app_my_phone')
+    assert push['data']['group'] == 'ha_info' and not any('Unknown level' in line for line in env.logs())
 
 
 async def test_email_attachment_forms(env):
@@ -465,8 +553,19 @@ async def test_tts_mute_and_missing_speakers(tmp_path):
     try:
         await e.hass.services.async_call('input_boolean', 'turn_on', {'entity_id': 'input_boolean.tts_muted'},
                                          blocking=True)
+        await e.notify(title='Window', message='Open', level='warning')
+        await e.notify(title='Info', message='Forced', tts=True)
+        assert e.sent('tts.speak') == []
+        # The mute switch never silences a critical message, unless configured so.
         await e.notify(title='Leak', message='Cellar', level='critical')
-        await e.drain()
+        assert len(e.sent('tts.speak')) == 2
+    finally:
+        await e.close()
+    e = await make(tmp_path / 'a', tts={'unmuted_levels': []})
+    try:
+        await e.hass.services.async_call('input_boolean', 'turn_on', {'entity_id': 'input_boolean.tts_muted'},
+                                         blocking=True)
+        await e.notify(title='Leak', message='Cellar', level='critical')
         assert e.sent('tts.speak') == []
     finally:
         await e.close()

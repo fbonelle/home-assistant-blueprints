@@ -4,8 +4,10 @@ blueprint:
   name: Notifications — Text-to-speech
   description: >-
     Reads a message aloud on the speakers carrying a chosen label, one announcement after the
-    other. Critical announcements use clip volume on supported Sonos speakers and the current volume elsewhere. A switch mutes all reading. Called by the « Notifications —
-    Dispatcher »; usable on its own with the message and level fields.
+    other. Critical announcements use clip volume on supported Sonos speakers and the current
+    volume elsewhere. A switch mutes the reading, except for the levels of your choice (critical
+    by default). Called by the « Notifications — Dispatcher »; usable on its own with the message
+    and level fields.
     Guide: https://github.com/fbonelle/home-assistant-blueprints/blob/main/docs/notification_system.en.md
   domain: script
   homeassistant:
@@ -31,12 +33,21 @@ blueprint:
         label: {}
     mute_entity:
       name: Mute switch
-      description: Boolean input that, when on, mutes all reading. Leave empty to never mute.
+      description: >-
+        Boolean input that, when on, mutes the reading of every level not listed below. Leave
+        empty to never mute.
       default: ''
       selector:
         entity:
           filter:
             - domain: input_boolean
+    unmuted_levels:
+      name: Levels read even when muted
+      default: [critical]
+      selector:
+        select:
+          multiple: true
+          options: [info, warning, critical, technical]
     critical_volume:
       name: Critical clip volume on supported Sonos speakers
       default: 0.8
@@ -75,6 +86,7 @@ variables:
   tts_entity: !input tts_entity
   speaker_label: !input speaker_label
   mute_entity: !input mute_entity
+  unmuted_levels: !input unmuted_levels
   critical_volume: !input critical_volume
   chars_per_second: !input chars_per_second
 sequence:
@@ -85,7 +97,8 @@ sequence:
       level: "{{ level | default('info', true) }}"
   - condition: template
     value_template: >
-      {{ mute_entity | default('') | string | trim == '' or not is_state(mute_entity, 'on') }}
+      {{ mute_entity | default('') | string | trim == '' or not is_state(mute_entity, 'on')
+         or level in unmuted_levels }}
   - variables:
       # Only labelled, reachable players are kept. A missing label is a configuration
       # error, not a normal case: better to stay silent and report it than to speak on an

@@ -53,6 +53,17 @@ blueprint:
             entity:
               filter:
                 - domain: notify
+        ntfy_critical_entity:
+          name: ntfy entity of critical messages
+          description: >-
+            Notification entity of a separate topic for critical messages, so that the phone can
+            give it its own sound and let it through silent mode. Leave empty to use the ntfy
+            entity above.
+          default: ''
+          selector:
+            entity:
+              filter:
+                - domain: notify
         ntfy_wait:
           name: Wait for an ntfy entity that has just become unavailable
           description: >-
@@ -201,7 +212,8 @@ fields:
     selector:
       text: {}
   is_critical:
-    name: Break through silent mode (mobile app)
+    name: Critical message
+    description: Breaks through silent mode (mobile app) and uses the ntfy entity of critical messages.
     default: false
     selector:
       boolean: {}
@@ -249,7 +261,8 @@ variables:
   mobile_service: !input mobile_service
   family_service: !input family_service
   default_link: !input default_link
-  ntfy_entity: !input ntfy_entity
+  ntfy_default_entity: !input ntfy_entity
+  ntfy_critical_entity: !input ntfy_critical_entity
   ntfy_wait: !input ntfy_wait
   email_entity: !input email_entity
   home_url: !input home_url
@@ -288,6 +301,8 @@ sequence:
           - condition: template
             value_template: "{{ channel == 'ntfy' }}"
         sequence:
+          - variables:
+              ntfy_entity: "{{ ntfy_critical_entity if is_critical and ntfy_critical_entity else ntfy_default_entity }}"
           - variables:
               # Payload built as a single mapping: optional keys (attachment, buttons) are
               # added only when they have a value, since ntfy rejects an empty attachment

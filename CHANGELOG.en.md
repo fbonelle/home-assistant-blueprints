@@ -2,6 +2,14 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Notification system 2026.12.3.2 — 2026-12-25
+
+- Critical alert: it is read aloud even when text-to-speech is muted. The new **Levels read even when muted** setting chooses these levels.
+- Critical alert: it can also go to a separate ntfy topic (**ntfy entity of critical messages**), at the highest priority, by adding `critical` to **Levels sent to ntfy**. A push refused by the mobile app service is not reported to the script: two channels are better than a fallback.
+- An SMTP server that does not answer no longer delays the calling automation: the dispatcher waits for one channel only, the copies leave in the background.
+- An unknown level, for example `error`, is handled as `warning` and reported in the log, instead of arriving as `info` with no trace.
+- An ntfy failure no longer sends again a message the mobile app has already received.
+
 ## Lighting 2026.12.3.1 — Battery watch 2026.12.3.2 — UPS watch 2026.12.3.2 — 2026-12-25
 
 - Lighting: a ZHA lamp or group switched off at level 1 comes back at level 2. In Zigbee, level 1 switches many lamps off.
