@@ -66,6 +66,9 @@ automation:
       path: fbonelle/notification_system/mobile_relay.yaml
       input:
         dispatcher_script: script.notify_dispatch_global
+        # notify.family clears a dismissed notification on every phone.
         clear_service: notify.mobile_app_my_phone
+        # Optional: forwards the new repairs of Home Assistant under this title.
+        # repairs_title: Repairs to review
         dismissed_prefixes:
           - capfile_energy_manual_

@@ -242,8 +242,9 @@ fields:
     description: >-
       click (link), icon (ntfy icon), snapshot_file (image), actions (buttons), priority
       (ntfy, 5 for a critical message, otherwise 3) and tags (ntfy), html (added to the e-mail), notif_id (identifier), skip_trace (no
-      persistent notification), rewritten (set by the relay: a notification still on screen was
-      written again).
+      persistent notification), rewritten (true for a check that announces the same thing again
+      each time it runs: with notif_id, the same text is sent once a day at most. The relay sets it
+      for a notification still on screen).
     default: {}
     selector:
       object: {}

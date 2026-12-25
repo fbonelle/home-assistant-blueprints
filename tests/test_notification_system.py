@@ -25,7 +25,7 @@ from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity as entity_helper
-from homeassistant.helpers import entity_registry as er, label_registry as lr
+from homeassistant.helpers import entity_registry as er, issue_registry as ir, label_registry as lr
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
@@ -693,6 +693,111 @@ async def test_relay_never_replays_notifications_present_at_startup(tmp_path):
     e = await make(tmp_path, before_start=before)
     try:
         assert 'other_old' in e.notifications() and e.sent('notify.mobile_app_my_phone') == []
+    finally:
+        await e.close()
+
+
+@pytest.mark.parametrize('title', ['Login attempt failed', 'Banning IP address'])
+async def test_refused_sign_in_is_a_warning(env, title):
+    await create(env, 'http-login', title)
+    assert env.sent('notify.mobile_app_my_phone')[-1]['data']['group'] == 'ha_warning'
+
+
+async def test_dismissal_clears_every_phone_of_a_group(tmp_path):
+    e = await make(tmp_path, relay={'clear_service': 'notify.family'})
+    try:
+        await e.notify(title='Leak', message='Cellar', level='critical', target='all', data={'notif_id': 'leak'})
+        await dismiss(e, 'sys_disp_leak')
+        assert e.sent('notify.family')[-1] == {'message': 'clear_notification', 'data': {'tag': 'sys_disp_leak'}}
+    finally:
+        await e.close()
+
+
+REPAIRS = {'repairs_title': 'Repairs to review'}
+ENTRY_ID = '01KWH0Q6QETKEE8S6ETSF94954'
+
+
+async def repair(env, issue_id, domain='demo', **kw):
+    ir.async_create_issue(env.hass, domain, issue_id, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                          translation_key='x', **kw)
+    await env.drain()
+
+
+def repair_messages(env):
+    return [c for c in env.sent('notify.mobile_app_my_phone') if c['message'] != 'clear_notification']
+
+
+def repair_clearings(env):
+    return [c for c in env.sent('notify.mobile_app_my_phone')
+            if c == {'message': 'clear_notification', 'data': {'tag': 'sys_disp_repairs'}}]
+
+
+async def test_repairs_are_not_forwarded_without_a_title(env):
+    await repair(env, 'old_yaml')
+    assert env.sent('notify.mobile_app_my_phone') == []
+    assert env.hass.states.get('automation.notifications_mobile_relay').attributes['last_triggered'] is None
+
+
+async def test_new_repairs_send_one_list_cleared_when_none_is_left(tmp_path):
+    e = await make(tmp_path, relay=REPAIRS)
+    try:
+        cleared = len(repair_clearings(e))
+        await repair(e, 'old_yaml.2027_3')
+        [push] = repair_messages(e)
+        assert push['title'] == 'Repairs to review' and push['message'] == '• demo — old yaml 2027 3'
+        assert push['data']['tag'] == 'sys_disp_repairs' and push['data']['url'] == '/config/repairs'
+        assert push['data']['group'] == 'ha_info' and e.notifications() == {}
+        # Changed or ignored: no new message.
+        await repair(e, 'old_yaml.2027_3', breaks_in_ha_version='2027.3')
+        assert len(repair_messages(e)) == 1
+        await repair(e, f'config_entry_reauth_demo_{ENTRY_ID}')
+        assert repair_messages(e)[-1]['message'] == '• demo — old yaml 2027 3\n• demo — config entry reauth demo'
+        # One solved, one ignored: cleared only once nothing is left to do.
+        ir.async_delete_issue(e.hass, 'demo', 'old_yaml.2027_3')
+        await e.drain()
+        assert len(repair_clearings(e)) == cleared
+        ir.async_ignore_issue(e.hass, 'demo', f'config_entry_reauth_demo_{ENTRY_ID}', True)
+        await e.drain()
+        assert len(repair_clearings(e)) == cleared + 1 and len(repair_messages(e)) == 2
+        # The same problem back later is sent again.
+        e.now += timedelta(days=2)
+        await repair(e, 'old_yaml.2027_3')
+        assert len(repair_messages(e)) == 3
+    finally:
+        await e.close()
+
+
+async def test_burst_of_repairs_is_one_message_of_limited_length(tmp_path):
+    e = await make(tmp_path, relay=REPAIRS)
+    try:
+        for i in range(14):
+            ir.async_create_issue(e.hass, 'demo', f'issue_{i}', is_fixable=False,
+                                  severity=ir.IssueSeverity.WARNING, translation_key='x')
+        await e.drain()
+        [push] = repair_messages(e)
+        assert push['message'].splitlines()[-1] == '+ 4' and len(push['message'].splitlines()) == 11
+    finally:
+        await e.close()
+
+
+@pytest.mark.parametrize('age,messages', [(120, 1), (7200, 0)])
+async def test_repairs_created_while_home_assistant_starts(tmp_path, age, messages):
+    """Created before the relay listens: sent if they are new, not if they were already there."""
+    async def before(e):
+        now, e.now = e.now, e.now - timedelta(seconds=age)
+        await repair(e, 'removed_feature')
+        e.now = now
+    e = await make(tmp_path, relay=REPAIRS, before_start=before)
+    try:
+        assert len(repair_messages(e)) == messages and repair_clearings(e) == []
+    finally:
+        await e.close()
+
+
+async def test_message_of_a_repair_gone_with_the_restart_is_cleared(tmp_path):
+    e = await make(tmp_path, relay=REPAIRS)
+    try:
+        assert len(repair_clearings(e)) == 1 and repair_messages(e) == []
     finally:
         await e.close()
 

@@ -5,9 +5,9 @@ blueprint:
   description: >-
     Forwards to the dispatcher every persistent notification created by Home Assistant or an
     integration, with a level deduced from the title, and clears the notification on the
-    phone when it is dismissed in Home Assistant. Notifications whose identifier starts with
+    phones when it is dismissed in Home Assistant. Notifications whose identifier starts with
     a chosen prefix can be ignored, or dismissed as soon as they appear without ever
-    reaching the phone.
+    reaching the phone. New repairs of Home Assistant can be forwarded too.
     Guide: https://github.com/fbonelle/home-assistant-blueprints/blob/main/docs/notification_system.en.md
   domain: automation
   homeassistant:
@@ -36,8 +36,9 @@ blueprint:
           name: Notification action used for clearing
           description: >-
             notify action of the mobile app that receives the order to clear a notification
-            dismissed in Home Assistant, for example notify.mobile_app_my_phone. Leave empty to
-            clear nothing on the phone.
+            dismissed in Home Assistant, for example notify.mobile_app_my_phone. A group of phones,
+            such as the one used for the whole family, clears it on each of them; every member must
+            be a phone. Leave empty to clear nothing.
           default: ''
           selector:
             text: {}
@@ -64,6 +65,19 @@ blueprint:
           selector:
             text:
               multiple: true
+    repairs:
+      name: Repairs
+      input:
+        repairs_title:
+          name: Title of the repairs message
+          description: >-
+            Home Assistant announces its repairs (integration to sign in to again, removed
+            feature, restart required…) in its settings only. With a title, for example « Repairs
+            to review », each new repair sends the list of the open ones, and the message is
+            cleared once none is left. Leave empty to forward no repair.
+          default: ''
+          selector:
+            text: {}
     levels:
       name: Level deduced from the title
       input:
@@ -76,7 +90,10 @@ blueprint:
               multiple: true
         warning_markers:
           name: « warning » level markers
-          default: ['⚠️', Alert]
+          description: >-
+            The last two are the titles Home Assistant gives to a refused sign-in and to a banned
+            address. They are the same in every language.
+          default: ['⚠️', Alert, Login attempt failed, Banning IP address]
           selector:
             text:
               multiple: true
@@ -103,7 +120,16 @@ variables:
   critical_markers: !input critical_markers
   warning_markers: !input warning_markers
   technical_markers: !input technical_markers
-  notification_id: "{{ trigger.notification.notification_id | default('', true) | string | trim }}"
+  repairs_title: !input repairs_title
+  # Repairs reach the relay through their own events: there is no notification then.
+  about_repairs: "{{ trigger.id in ['repairs', 'start'] }}"
+  notification_id: "{{ '' if about_repairs else trigger.notification.notification_id | default('', true) | string | trim }}"
+  title_text: "{{ (repairs_title if about_repairs else trigger.notification.title) | default('', true) | string }}"
+  level: >
+    {% if critical_markers | select('in', title_text) | list | count > 0 %}critical
+    {% elif warning_markers | select('in', title_text) | list | count > 0 %}warning
+    {% elif technical_markers | select('in', title_text) | list | count > 0 %}technical
+    {% else %}info{% endif %}
   # Prefix of the dispatcher's own notifications: never forwarded (loop guard).
   own_notification: "{{ notification_id.startswith('sys_disp_') }}"
   # Prefix comparison with an explicit loop: Jinja has no « starts with » test applicable to
@@ -138,6 +164,18 @@ triggers:
   - trigger: persistent_notification
     update_type: [removed]
     id: removed
+  # Repair created, changed, ignored or solved.
+  - trigger: event
+    event_type: repairs_issue_registry_updated
+    id: repairs
+  # Automations only listen once Home Assistant has started, whereas most repairs are created
+  # while it starts, above all after an update.
+  - trigger: homeassistant
+    event: start
+    id: start
+conditions:
+  - condition: template
+    value_template: "{{ not about_repairs or repairs_title | default('', true) | string | trim != '' }}"
 actions:
   - choose:
       # Automatic dismissal: the notification disappears before any send.
@@ -154,13 +192,6 @@ actions:
             value_template: >
               {{ trigger.id == 'relay' and not own_notification and not ignored }}
         sequence:
-          - variables:
-              title_text: "{{ trigger.notification.title | default('', true) | string }}"
-              level: >
-                {% if critical_markers | select('in', title_text) | list | count > 0 %}critical
-                {% elif warning_markers | select('in', title_text) | list | count > 0 %}warning
-                {% elif technical_markers | select('in', title_text) | list | count > 0 %}technical
-                {% else %}info{% endif %}
           - action: "{{ dispatcher_script }}"
             data:
               title: "{{ trigger.notification.title | default('System alert', true) }}"
@@ -192,3 +223,73 @@ actions:
                   {% if notification_id in ['', 'None'] %}sys_unknown
                   {% elif notification_id.startswith('sys_disp_') %}{{ notification_id }}
                   {% else %}sys_disp_{{ notification_id }}{% endif %}
+      # Repairs: a single message, always the list of the open ones.
+      - conditions:
+          - condition: template
+            value_template: "{{ about_repairs }}"
+        sequence:
+          # Read when the run starts and not when it is triggered: a burst of new repairs gives
+          # the same list several times, and the dispatcher keeps the first one.
+          - variables:
+              open_repairs: >
+                {% set ns = namespace(keys=[]) %}
+                {% for key, issue in issues().items() if not issue.dismissed_version %}
+                  {% set ns.keys = ns.keys + [[key[0], key[1]]] %}
+                {% endfor %}
+                {{ ns.keys }}
+              # A repair is new when it has just been created. At start-up, Home Assistant creates
+              # the unsolved ones again but keeps their first date: only those less than an hour
+              # old were created by this start, or just before it.
+              new_repair: >
+                {% if trigger.id == 'repairs' %}
+                  {{ trigger.event.data.action == 'create'
+                     and [trigger.event.data.domain, trigger.event.data.issue_id] in open_repairs }}
+                {% else %}
+                  {% set ns = namespace(hit=false) %}
+                  {% for domain, issue_id in open_repairs %}
+                    {% set created = as_timestamp(issue(domain, issue_id).created, 0) %}
+                    {% if as_timestamp(now()) - created < 3600 %}{% set ns.hit = true %}{% endif %}
+                  {% endfor %}
+                  {{ ns.hit }}
+                {% endif %}
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ new_repair }}"
+                sequence:
+                  - action: "{{ dispatcher_script }}"
+                    data:
+                      title: "{{ repairs_title }}"
+                      # Templates have no access to the translated title of a repair. Its
+                      # identifier is made readable, without the internal numbers it may contain,
+                      # and follows the name of the integration concerned.
+                      message: >
+                        {% for domain, issue_id in open_repairs[:10] %}
+                          {%- set entry = issue(domain, issue_id).config_entry_id | default('', true) %}
+                          {%- set name = config_entry_attr(entry, 'title') if entry else none %}
+                          {%- set text = issue_id | regex_replace('[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{32}', '')
+                             | regex_replace('[^\\w]+|_+', ' ') | trim %}
+                          {{- '• ' ~ (name | default(domain, true)) ~ ' — ' ~ text[:100] ~ '\n' }}
+                        {%- endfor %}
+                        {%- if open_repairs | count > 10 %}{{ '+ ' ~ (open_repairs | count - 10) }}{% endif %}
+                      target: "{{ target }}"
+                      level: "{{ level }}"
+                      # rewritten: the same list, for example after two restarts in a row, is
+                      # sent once a day at most.
+                      data:
+                        skip_trace: true
+                        notif_id: repairs
+                        rewritten: true
+                        click: /config/repairs
+              # Nothing left to do: solved, ignored, or gone with the restart it was asking for.
+              - conditions:
+                  - condition: template
+                    value_template: >
+                      {{ open_repairs | count == 0 and clear_service | default('') | string | trim != '' }}
+                sequence:
+                  - action: "{{ clear_service }}"
+                    continue_on_error: true
+                    data:
+                      message: clear_notification
+                      data:
+                        tag: sys_disp_repairs

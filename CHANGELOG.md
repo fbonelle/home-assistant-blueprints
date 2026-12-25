@@ -2,6 +2,13 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Notification system 2026.12.3.3 — 2026-12-25
+
+- Relais : les nouvelles réparations de Home Assistant (intégration à reconnecter, fonction retirée, redémarrage requis…) peuvent être envoyées sur le téléphone, en un seul message qui liste ce qui reste à faire et s’efface une fois tout traité. Nouveau réglage **Title of the repairs message**, vide par défaut.
+- Relais : une connexion refusée et une adresse bannie arrivent en `warning` et non plus en `info`. Une liste de marqueurs personnalisée doit être complétée avec « Login attempt failed » et « Banning IP address ».
+- Relais : l’effacement peut viser un groupe de téléphones.
+- Répartiteur : `rewritten` et `notif_id` sont documentés pour les automatisations qui répètent le même contrôle.
+
 ## Notification system 2026.12.3.2 — 2026-12-25
 
 - Alerte critique : elle est lue à voix haute même quand la lecture vocale est coupée. Le nouveau réglage **Levels read even when muted** choisit ces niveaux.

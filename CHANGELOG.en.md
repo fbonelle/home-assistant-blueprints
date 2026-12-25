@@ -2,6 +2,13 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Notification system 2026.12.3.3 — 2026-12-25
+
+- Relay: the new repairs of Home Assistant (integration to sign in to again, removed feature, restart required…) can be sent to the phone, in a single message that lists what is left to do and is cleared once everything is handled. New **Title of the repairs message** setting, empty by default.
+- Relay: a refused sign-in and a banned address arrive as `warning` instead of `info`. A customised list of markers needs “Login attempt failed” and “Banning IP address” added.
+- Relay: clearing can target a group of phones.
+- Dispatcher: `rewritten` and `notif_id` are documented for automations that repeat the same check.
+
 ## Notification system 2026.12.3.2 — 2026-12-25
 
 - Critical alert: it is read aloud even when text-to-speech is muted. The new **Levels read even when muted** setting chooses these levels.
