@@ -2,6 +2,15 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## UPS watch 2026.12.3.1 — 2026-12-25
+
+- **Nouveau réglage obligatoire** : une aide Texte par onduleur (**Text helper that keeps the state of the UPS**), longueur maximale 255. Elle retient l’état du secteur et ce qui a déjà été signalé.
+- Le retour du secteur et le retour du contact ne sont plus perdus quand ils arrivent pendant l’envoi de l’alerte, pendant un redémarrage de Home Assistant ou après plus de 24 heures. Leur durée est la durée réelle.
+- Une coupure en cours au démarrage de Home Assistant est signalée. Le code d’état remplace un événement de l’application Network UPS Tools qui n’a pas été reçu.
+- Une perte de contact pendant une coupure ne répète plus les messages, et une batterie à remplacer n’est plus signalée à nouveau après un redémarrage.
+- Une alarme qui en remplace une autre est signalée.
+- Une action de notification qui échoue ne retient plus le message suivant, et l’alerte de configuration disparaît une fois les réglages corrigés.
+
 ## Notification system 2026.12.3.1 — Battery watch 2026.12.3.1 — 2026-12-25
 
 - Notifications : la nuit, les messages arrivent réellement sans son sur iPhone. Le mot `none` était envoyé sous une forme que l’application iOS ne reconnaît pas. Le nouveau réglage **Levels that ring at night** choisit les niveaux qui sonnent quand même (`critical` par défaut) ; `critical` sonne toujours. La bascule de secours ntfy suit la même règle.

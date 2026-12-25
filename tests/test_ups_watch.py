@@ -3,9 +3,10 @@
 
 The UPS sensors are plain states attached to a real NUT config entry and device; the app events
 are fired on the real event bus as the Network UPS Tools app fires them. Only the notification
-script and the Supervisor restart are recording services. One clock drives the event loop timers
-(delays, waits, « for » durations) and the wall clock read by the templates, so that minutes of
-UPS life run in milliseconds.
+script, the Supervisor restart and the saving of the helpers are recording services. One clock
+drives the event loop timers (delays, waits, the check of every minute) and the wall clock read by
+the templates, so that minutes of UPS life run in milliseconds. A restart of Home Assistant is a
+second instance that receives only what the first one keeps on disk: the content of the helper.
 """
 import asyncio
 from datetime import UTC, datetime
@@ -21,7 +22,9 @@ from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA, PLATFORM_SCHEMA
 from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
 from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
-from homeassistant.helpers import device_registry as dr, entity as entity_helper, entity_registry as er
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    device_registry as dr, entity as entity_helper, entity_registry as er, event as event_helper)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
@@ -32,28 +35,50 @@ EXAMPLES = ROOT / 'examples/ups_watch'
 # Example automations: the UPS of the local app (events) and the UPS of a NAS (status code only).
 LOCAL, REMOTE = 0, 1
 STATUS = {LOCAL: 'sensor.living_room_ups_status_code', REMOTE: 'sensor.office_ups_status_code'}
+MEMORY = {LOCAL: 'input_text.ups_watch_living_room', REMOTE: 'input_text.ups_watch_office'}
 APP = 'a0d7b954_nut'
+START = datetime(2026, 12, 6, 7, 0, tzinfo=UTC).timestamp()
 
 
 class UpsEnv:
     async def setup(self, path, example=LOCAL, overrides=None, initial_status='OL', supervisor=True,
-                    restart_recovers=False):
+                    restart_recovers=False, memory='', memory_max=255, start=START):
+        self.path = path
+        self.options = dict(example=example, overrides=overrides, supervisor=supervisor,
+                            restart_recovers=restart_recovers, memory_max=memory_max)
         self.hass = core.HomeAssistant(str(path))
         self.hass.config_entries = ConfigEntries(self.hass, {})
         self.hass.config.time_zone = 'Europe/Paris'
         loader.async_setup(self.hass)
         assert await async_load_base_functionality(self.hass)
-        self._clock(datetime(2026, 12, 6, 7, 0, tzinfo=UTC).timestamp())
+        self._clock(start)
         assert await async_setup_component(self.hass, 'persistent_notification', {})
         assert await async_setup_component(self.hass, 'system_log', {})
+        self.memory_entity = MEMORY[example]
+        helpers = {e.split('.')[1]: {'min': 0, 'max': memory_max} for e in MEMORY.values()}
+        if memory:
+            helpers[self.memory_entity.split('.')[1]]['initial'] = memory
+        assert await async_setup_component(self.hass, 'input_text', {'input_text': helpers})
         self.example = example
         self.status = STATUS[example]
         self.sent = []
         self.restarts = []
+        self.saves = 0
+        self.disk = memory
+        self.notify_seconds = 0
+        self.failing = 'nothing'
         self.restart_recovers = restart_recovers
 
         async def notify(call):
+            if self.failing in call.data['title']:
+                raise HomeAssistantError('phone unreachable')
             self.sent.append(dict(call.data))
+            if self.notify_seconds:
+                await asyncio.sleep(self.notify_seconds)
+
+        async def save(call):
+            self.saves += 1
+            self.disk = self.memory()
 
         async def restart(call):
             self.restarts.append(call.data['app'])
@@ -61,6 +86,7 @@ class UpsEnv:
                 self.state(self.status, 'OL')
         self.hass.services.async_register('script', 'notify_dispatch_global', notify)
         self.hass.services.async_register('hassio', 'app_restart', restart)
+        self.hass.services.async_register('homeassistant', 'save_persistent_states', save)
         self._registries(supervisor)
         self.state(self.status, initial_status)
         prefix = self.status.removesuffix('_status_code')
@@ -69,7 +95,7 @@ class UpsEnv:
         if example == LOCAL:
             self.state(f'{prefix}_alarms', 'unknown')
         target = path / 'blueprints/automation/fbonelle/ups_watch.yaml'
-        target.parent.mkdir(parents=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(BP.read_text())
         config = load_yaml(str(EXAMPLES / 'automations.yaml'))[example]
         # A None value removes the input from the example: the blueprint default applies.
@@ -83,6 +109,7 @@ class UpsEnv:
         await self.hass.async_start()
         await self.drain()
         assert self.hass.data['automation'].get_entity(self.automation)
+        assert self.hass.states.get(self.automation).state == 'on'
         return self
 
     # ------------------------------------------------------------------ clock
@@ -104,6 +131,8 @@ class UpsEnv:
             patch.object(dt_util, 'now', lambda time_zone=None: datetime.fromtimestamp(wall(), time_zone or UTC)),
             patch.object(core, 'time', SimpleNamespace(time=wall)),
             patch.object(entity_helper, 'timer', wall),
+            patch.object(event_helper, 'time_tracker_utcnow', lambda: datetime.fromtimestamp(wall(), UTC)),
+            patch.object(event_helper, 'time_tracker_timestamp', wall),
         ]
         for p in self.patches:
             p.start()
@@ -162,6 +191,18 @@ class UpsEnv:
                                                     'notify_msg': f'UPS {ups_name} {notify_type}'})
         await self.drain()
 
+    def memory(self):
+        """Content of the helper: what survives a restart."""
+        return self.hass.states.get(self.memory_entity).state
+
+    async def restart_ha(self, off=30, status=None, power_loss=False):
+        """Stop Home Assistant, then start it again after `off` seconds with the same helper. After a
+        power loss, the helper has the content of the last save."""
+        memory, now = self.disk if power_loss else self.memory(), self.wall + self.offset
+        status = status or self.hass.states.get(self.status).state
+        await self.close()
+        return await UpsEnv().setup(self.path, initial_status=status, memory=memory, start=now + off, **self.options)
+
     def titles(self):
         return [message['title'] for message in self.sent]
 
@@ -206,7 +247,8 @@ async def test_native_schema_examples_and_defaults(local):
         args = BlueprintInputs(bp, example)
         args.validate()
         PLATFORM_SCHEMA(args.async_substitute())
-    minimal = BlueprintInputs(bp, {'use_blueprint': {'path': 'x.yaml', 'input': {'status_sensor': STATUS[LOCAL]}}})
+    minimal = BlueprintInputs(bp, {'use_blueprint': {'path': 'x.yaml', 'input': {
+        'status_sensor': STATUS[LOCAL], 'memory': MEMORY[LOCAL]}}})
     minimal.validate()
     defaults = minimal.async_substitute()
     assert defaults['variables']['levels'] == {
@@ -219,13 +261,11 @@ async def test_native_schema_examples_and_defaults(local):
     assert defaults['trigger_variables']['nut_ups_name'] == ''
 
 
-def test_published_file_spells_out_every_step():
-    """The shared steps of the source are copied, not referenced: the editor shows each one."""
+def test_published_file_has_a_single_notification_step():
+    """Every message goes through the same step: the actions chosen by the user appear once."""
     text = BP.read_text()
-    assert '&notify' not in text and '*notify' not in text and '*measures' not in text
-    # One notification step per message: short use (twice), on battery, back on mains, low battery,
-    # battery replacement, alarm, unreachable, reachable again.
-    assert text.count("sequence: !input 'notification_actions'") == 9
+    assert text.count("!input 'notification_actions'") == 1
+    assert '&level_selector' not in text and '*level_selector' not in text
 
 
 # ---------------------------------------------------------------------------------- app events
@@ -262,13 +302,37 @@ async def test_events_of_another_ups_are_ignored(local):
     assert local.sent == []
 
 
-async def test_status_code_is_not_a_trigger_when_the_app_events_are_used(local):
-    """The integration reads the UPS once a minute: its status code would repeat the app events."""
+async def test_late_status_code_does_not_contradict_the_app_events(local):
+    """The integration reads the UPS once a minute: its status code is late on the app events."""
+    await local.event('ONBATT')
+    # Mains power for the status code, which has not been read again yet.
+    await local.advance(40)
+    assert local.titles() == ['🔋 Living room UPS: on battery']
     await local.set_status('OB DISCHRG')
-    await local.advance(20)
+    await local.advance(10)
+    await local.event('ONLINE')
+    # Still on battery for the status code.
+    await local.advance(50)
     await local.set_status('OL CHRG')
-    await local.advance(20)
-    assert local.sent == []
+    await local.advance(300)
+    assert local.titles() == ['🔋 Living room UPS: on battery', '🔌 Living room UPS: back on mains power']
+
+
+async def test_status_code_replaces_a_lost_app_event(local):
+    """The app events are not replayed: one sent while Home Assistant was busy or off is lost."""
+    await local.set_status('OB DISCHRG')
+    await local.advance(11)
+    assert local.titles() == ['🔋 Living room UPS: on battery']
+    await local.advance(600)
+    await local.set_status('OL CHRG')
+    assert local.titles() == ['🔋 Living room UPS: on battery', '🔌 Living room UPS: back on mains power']
+    # Power cut between two readings, whose end was lost: the status code never changed.
+    await local.advance(300)
+    await local.event('ONBATT')
+    await local.advance(11)
+    assert len(local.sent) == 3
+    await local.advance(180)
+    assert local.titles()[3] == '🔌 Living room UPS: back on mains power'
 
 
 async def test_low_battery_from_the_app_event(local):
@@ -281,9 +345,48 @@ async def test_status_code_returning_to_mains_ends_an_app_switch_to_battery(loca
     """The ONLINE event can be missed (app restart): the status code also ends the wait."""
     await local.event('ONBATT')
     await local.advance(11)
+    await local.advance(60)
     await local.set_status('OB DISCHRG')
+    await local.advance(60)
     await local.set_status('OL CHRG')
     assert local.titles() == ['🔋 Living room UPS: on battery', '🔌 Living room UPS: back on mains power']
+
+
+async def test_mains_power_back_while_the_alert_is_being_sent(local):
+    """Phone and e-mail take several seconds: a return of mains power meanwhile is not lost."""
+    local.notify_seconds = 4
+    await local.event('ONBATT')
+    await local.advance(12)
+    assert local.titles() == ['🔋 Living room UPS: on battery']
+    await local.event('ONLINE')
+    await local.advance(20)
+    assert local.titles() == ['🔋 Living room UPS: on battery', '🔌 Living room UPS: back on mains power']
+
+
+async def test_low_battery_during_the_short_use_delay_is_not_delayed(local):
+    await local.event('ONBATT')
+    await local.advance(3)
+    await local.event('LOWBATT')
+    assert local.titles() == ['🔋 Living room UPS: on battery', '🪫 Living room UPS: battery low']
+    # Once per power cut, and not while the battery charges afterwards.
+    await local.set_status('OB DISCHRG LB')
+    await local.advance(300)
+    await local.event('LOWBATT')
+    await local.event('ONLINE')
+    await local.set_status('OL CHRG LB')
+    await local.advance(600)
+    assert local.titles()[2:] == ['🔌 Living room UPS: back on mains power']
+    await local.event('ONBATT')
+    await local.event('LOWBATT')
+    assert local.titles()[3:] == ['🔋 Living room UPS: on battery', '🪫 Living room UPS: battery low']
+
+
+async def test_failing_notification_does_not_hold_back_the_next_one(local):
+    local.failing = 'on battery'
+    await local.event('ONBATT')
+    await local.event('LOWBATT')
+    await local.event('ONLINE')
+    assert local.titles() == ['🪫 Living room UPS: battery low', '🔌 Living room UPS: back on mains power']
 
 
 # ---------------------------------------------------------------------------------- status code only
@@ -320,23 +423,56 @@ async def test_battery_use_seen_only_through_charging_can_be_disabled(tmp_path):
 
 async def test_low_battery_from_the_status_code(remote):
     await remote.set_status('OB DISCHRG LB')
-    assert remote.titles() == ['🪫 Office UPS: battery low']
-    await remote.advance(11)
-    assert remote.titles() == ['🪫 Office UPS: battery low', '🔋 Office UPS: on battery']
+    # The battery is already low: no time to check whether the battery use is short.
+    assert remote.titles() == ['🔋 Office UPS: on battery', '🪫 Office UPS: battery low']
 
 
 async def test_battery_replacement_is_reported_once(remote):
     await remote.set_status('OL RB')
     await remote.set_status('OL CHRG RB')
+    await remote.set_status('unavailable')
+    await remote.set_status('OL RB')
     assert remote.titles().count('🔧 Office UPS: replace the battery') == 1
+    # New battery, then worn out again.
+    await remote.set_status('OL')
+    await remote.set_status('OL RB')
+    assert remote.titles().count('🔧 Office UPS: replace the battery') == 2
+
+
+async def test_loss_of_contact_during_a_power_cut_does_not_repeat_the_messages(remote):
+    await remote.set_status('OB DISCHRG')
+    await remote.advance(11)
+    await remote.set_status('unavailable')
+    await remote.advance(60)
+    await remote.set_status('OB DISCHRG')
+    await remote.advance(60)
+    await remote.set_status('OL CHRG')
+    await remote.advance(120)
+    assert remote.titles() == ['🔋 Office UPS: on battery', '🔌 Office UPS: back on mains power']
+    assert 'after 2 min 11 s on battery' in remote.sent[1]['message']
 
 
 async def test_new_alarm_is_reported_with_its_text(local):
     local.state('sensor.living_room_ups_alarms', 'Replace battery!')
-    await local.drain()
+    await local.advance(60)
     assert local.titles() == ['🔧 Living room UPS: alarm']
     assert local.sent[0]['message'] == 'The UPS reports an alarm: Replace battery!'
     assert local.sent[0]['level'] == 'warning'
+    # The same alarm is not repeated; another one that replaces it is a new alarm.
+    await local.advance(300)
+    local.state('sensor.living_room_ups_alarms', 'unavailable')
+    await local.advance(60)
+    local.state('sensor.living_room_ups_alarms', 'Replace battery!')
+    await local.advance(60)
+    assert len(local.sent) == 1
+    local.state('sensor.living_room_ups_alarms', 'Overload!')
+    await local.advance(60)
+    assert local.sent[1]['message'] == 'The UPS reports an alarm: Overload!'
+    local.state('sensor.living_room_ups_alarms', 'unknown')
+    await local.advance(60)
+    local.state('sensor.living_room_ups_alarms', 'Overload!')
+    await local.advance(60)
+    assert len(local.sent) == 3
 
 
 # ---------------------------------------------------------------------------------- loss of contact
@@ -345,9 +481,10 @@ async def test_app_restart_restores_contact_without_alert(tmp_path):
     env = await make(tmp_path, restart_recovers=True)
     try:
         await env.set_status('unavailable')
-        await env.advance(299)
+        await env.advance(290)
         assert env.restarts == []
-        await env.advance(2)
+        # The contact is checked every minute.
+        await env.advance(70)
         assert env.restarts == [APP]
         await env.advance(400)
         assert env.sent == []
@@ -357,7 +494,7 @@ async def test_app_restart_restores_contact_without_alert(tmp_path):
 
 async def test_alert_when_the_app_restart_does_not_help(local):
     await local.set_status('unavailable')
-    await local.advance(301)
+    await local.advance(361)
     assert local.restarts == [APP]
     await local.advance(300)
     assert local.titles() == ['❓ Living room UPS: UPS unreachable']
@@ -366,14 +503,14 @@ async def test_alert_when_the_app_restart_does_not_help(local):
     await local.advance(600)
     await local.set_status('OL')
     assert local.titles()[1] == '✅ Living room UPS: UPS reachable again'
-    assert 'after 20 min' in local.sent[1]['message']
+    assert 'after 21 min' in local.sent[1]['message']
     # One restart per loss of contact.
     assert local.restarts == [APP]
 
 
 async def test_alert_without_restart_for_a_remote_server(remote):
     await remote.set_status('unavailable')
-    await remote.advance(301)
+    await remote.advance(361)
     assert remote.restarts == []
     assert remote.titles() == ['❓ Office UPS: UPS unreachable']
     # The example silences the return of contact.
@@ -392,7 +529,7 @@ async def test_short_loss_of_contact_is_ignored(local):
 async def test_ups_already_unreachable_at_start(tmp_path):
     env = await make(tmp_path, initial_status='unavailable')
     try:
-        await env.advance(301)
+        await env.advance(361)
         assert env.restarts == [APP]
         await env.advance(300)
         assert env.titles() == ['❓ Living room UPS: UPS unreachable']
@@ -409,6 +546,149 @@ async def test_contact_restored_during_start_is_not_an_event(tmp_path):
         assert env.sent == [] and env.restarts == []
     finally:
         await env.close()
+
+
+# ---------------------------------------------------------------------------------- restarts
+
+@pytest.mark.parametrize('example', [LOCAL, REMOTE])
+async def test_power_cut_that_ends_after_a_restart(tmp_path, example):
+    env = await make(tmp_path, example=example)
+    try:
+        await (env.event('ONBATT') if example == LOCAL else env.set_status('OB DISCHRG'))
+        await env.set_status('OB DISCHRG')
+        await env.advance(130)
+        assert len(env.sent) == 1 and env.sent[0]['title'].endswith('on battery')
+        env = await env.restart_ha(off=50)
+        # The power cut in progress has already been reported.
+        await env.advance(300)
+        assert env.sent == []
+        await env.set_status('OL CHRG')
+        await env.advance(120)
+        assert len(env.sent) == 1 and env.sent[0]['title'].endswith('back on mains power')
+        assert 'after 8 min 00 s on battery' in env.sent[0]['message']
+    finally:
+        await env.close()
+
+
+async def test_power_cut_that_ends_while_home_assistant_is_off(tmp_path):
+    env = await make(tmp_path)
+    try:
+        await env.event('ONBATT')
+        await env.advance(60)
+        env = await env.restart_ha(off=600, status='OL CHRG')
+        assert env.titles() == ['🔌 Living room UPS: back on mains power']
+    finally:
+        await env.close()
+
+
+async def test_home_assistant_loses_power_during_the_power_cut(tmp_path):
+    """The battery of the UPS runs out: Home Assistant stops without writing its helpers."""
+    env = await make(tmp_path)
+    try:
+        await env.event('ONBATT')
+        await env.set_status('OB DISCHRG')
+        await env.advance(300)
+        await env.set_status('OB DISCHRG LB')
+        await env.advance(60)
+        assert len(env.sent) == 2
+        env = await env.restart_ha(off=3600, status='OL CHRG LB', power_loss=True)
+        await env.advance(300)
+        assert env.titles() == ['🔌 Living room UPS: back on mains power']
+        assert 'after 1 h 06 min on battery' in env.sent[0]['message']
+    finally:
+        await env.close()
+
+
+@pytest.mark.parametrize('example', [LOCAL, REMOTE])
+async def test_start_during_a_power_cut(tmp_path, example):
+    env = await make(tmp_path, example=example, initial_status='OB DISCHRG')
+    try:
+        await env.advance(11)
+        assert len(env.sent) == 1 and env.sent[0]['title'].endswith('on battery')
+        await env.advance(300)
+        await env.set_status('OL')
+        assert len(env.sent) == 2 and env.sent[1]['title'].endswith('back on mains power')
+    finally:
+        await env.close()
+
+
+@pytest.mark.parametrize(('after', 'title'), [('OB DISCHRG', 'on battery'), ('OL', 'short battery use')])
+async def test_restart_during_the_short_use_delay(tmp_path, after, title):
+    env = await make(tmp_path, overrides={'short_use_delay': 60})
+    try:
+        await env.event('ONBATT')
+        await env.advance(5)
+        assert env.sent == []
+        env = await env.restart_ha(off=150, status=after)
+        await env.advance(5)
+        assert len(env.sent) == 1 and env.sent[0]['title'].endswith(title)
+    finally:
+        await env.close()
+
+
+async def test_contact_restored_after_a_restart(tmp_path):
+    """Seen on 15 December 2026: « unreachable » at 11:47, restart at 12:14, and no message when the
+    UPS came back."""
+    env = await make(tmp_path, initial_status='unavailable')
+    try:
+        await env.advance(661)
+        assert env.titles() == ['❓ Living room UPS: UPS unreachable']
+        env = await env.restart_ha(off=60)
+        # Still unreachable: neither a second alert nor a second restart of the app.
+        await env.advance(700)
+        assert env.sent == [] and env.restarts == []
+        await env.set_status('OL')
+        assert env.titles() == ['✅ Living room UPS: UPS reachable again']
+        assert 'after 23 min' in env.sent[0]['message']
+    finally:
+        await env.close()
+
+
+async def test_restart_reports_neither_known_states_nor_a_charge_in_progress(tmp_path):
+    env = await make(tmp_path, example=REMOTE)
+    try:
+        await env.set_status('OL RB')
+        assert env.titles() == ['🔧 Office UPS: replace the battery']
+        env = await env.restart_ha(status='OL CHRG RB')
+        await env.advance(180)
+        assert env.sent == []
+    finally:
+        await env.close()
+
+
+async def test_reload_of_the_automation_keeps_the_power_cut(tmp_path):
+    env = await make(tmp_path)
+    try:
+        await env.event('ONBATT')
+        await env.advance(11)
+        entity = env.hass.data['automation'].get_entity(env.automation)
+        await entity.async_turn_off()
+        await entity.async_turn_on()
+        await env.event('ONLINE')
+        assert env.titles()[1] == '🔌 Living room UPS: back on mains power'
+    finally:
+        await env.close()
+
+
+async def test_power_state_is_saved_at_once(local):
+    """Home Assistant writes the helpers every 15 minutes, and may itself lose power before."""
+    await local.advance(300)
+    assert local.saves == 0
+    await local.event('ONBATT')
+    assert local.saves == 1 and local.disk == local.memory()
+    await local.set_status('OB DISCHRG')
+    await local.advance(300)
+    assert local.saves == 2 and local.disk == local.memory()
+    await local.event('ONLINE')
+    assert local.saves == 3 and local.disk == local.memory() and len(local.memory()) <= 255
+
+
+async def test_nothing_runs_while_nothing_changes(local):
+    before = local.hass.states.get(local.automation).attributes['last_triggered']
+    memory = local.memory()
+    await local.advance(1800)
+    assert local.hass.states.get(local.automation).attributes['last_triggered'] == before
+    assert local.memory() == memory and memory.startswith('up1:')
 
 
 # ---------------------------------------------------------------------------------- settings
@@ -498,5 +778,48 @@ async def test_app_restart_needs_the_supervisor(tmp_path):
         await env.event('LOWBATT')
         assert 'Home Assistant OS or Supervised' in env.notice()[0]['message']
         assert env.sent == []
+    finally:
+        await env.close()
+
+
+@pytest.mark.parametrize(('options', 'text'), [
+    ({'memory_max': 100}, '255'),
+    ({'memory': 'lr1:{"v":1}'}, 'already used'),
+    ({'memory': 'up1:{"o":"a00000000","p":"mains"}'}, 'already used'),
+    ({'overrides': {'memory': 'input_text.missing'}}, 'Text helper'),
+])
+async def test_unusable_memory_is_reported(tmp_path, options, text):
+    env = await make(tmp_path, **options)
+    try:
+        await env.advance(301)
+        await env.event('LOWBATT')
+        [notice] = env.notice()
+        assert notice['title'] == 'UPS watch — configuration' and text in notice['message']
+        assert env.sent == []
+    finally:
+        await env.close()
+
+
+async def test_corrupt_memory_starts_again(tmp_path):
+    env = await make(tmp_path, memory='up1:{"o":')
+    try:
+        assert env.notice() == [] and env.memory().endswith('}')
+        await env.event('LOWBATT')
+        assert len(env.sent) == 1
+    finally:
+        await env.close()
+
+
+async def test_configuration_alert_disappears_once_solved(tmp_path):
+    env = await make(tmp_path)
+    try:
+        await env.drain()
+        runtime = 'sensor.living_room_ups_battery_runtime'
+        env.hass.states.async_remove(runtime)
+        await env.advance(300)
+        assert [n['title'] for n in env.notice()] == ['UPS watch — configuration']
+        env.state(runtime, '5593', device_class='duration', unit_of_measurement='s')
+        await env.advance(60)
+        assert env.notice() == []
     finally:
         await env.close()

@@ -29,6 +29,16 @@ blueprint:
               filter:
               - domain: sensor
                 integration: nut
+        memory:
+          name: Text helper that keeps the state of the UPS
+          description: >-
+            Create a Text helper for this automation only, minimum length 0 and maximum 255. It
+            remembers what has been reported, so that a restart of Home Assistant during a power
+            cut loses nothing and repeats nothing.
+          selector:
+            entity:
+              filter:
+              - domain: input_text
         display_name:
           name: Name in notifications
           description: Leave empty to use the name of the UPS device.
@@ -41,7 +51,8 @@ blueprint:
             Home Assistant (devices → name). The app then sends an event as soon as the UPS
             changes state, while the NUT integration reads the UPS only once a minute. Leave
             empty for a UPS monitored by another NUT server (a NAS, for example): the status
-            code sensor is then used.
+            code sensor is then the only source. With the app, it replaces an event that was not
+            received.
           default: ''
           selector: {text: {}}
         battery_sensor:
@@ -98,6 +109,7 @@ blueprint:
           selector: {boolean: {}}
         unreachable_delay:
           name: Delay before the UPS counts as unreachable (seconds)
+          description: The contact is checked every minute.
           default: 300
           selector:
             number: {min: 30, max: 3600, step: 1, unit_of_measurement: s, mode: box}
@@ -179,72 +191,59 @@ blueprint:
           description: INFO level, ups_watch logger.
           default: false
           selector: {boolean: {}}
-# Several events can overlap: a power cut during a loss of contact, or a low battery while the
-# run of the switch to battery waits for the return of mains power.
-mode: parallel
+# One event at a time: a return to mains power received while the alert is being sent is handled
+# just after it, from an up-to-date memory.
+mode: queued
 max: 10
 max_exceeded: silent
 # Limited templates only: they choose the triggers when the automation loads.
 trigger_variables:
-  status_entity: !input status_sensor
-  alarm_entity: !input alarm_sensor
   nut_ups_name: !input nut_ups_name
-  report_unseen_battery_use: !input report_unseen_battery_use
   use_events: '{{ nut_ups_name | length > 0 }}'
 triggers:
-# Switch to battery: the app event when it is available, otherwise the status code.
+# Events of the Network UPS Tools app, sent as soon as the UPS changes state.
 - trigger: event
   event_type: nut.ups_event
   event_data:
     ups_name: !input nut_ups_name
     notify_type: ONBATT
-  id: on_battery
+  id: battery
   enabled: '{{ use_events }}'
-- trigger: template
-  value_template: "{{ 'OB' in (states(status_entity) | string).split() }}"
-  id: on_battery
-  enabled: '{{ not use_events }}'
+- trigger: event
+  event_type: nut.ups_event
+  event_data:
+    ups_name: !input nut_ups_name
+    notify_type: ONLINE
+  id: mains
+  enabled: '{{ use_events }}'
 - trigger: event
   event_type: nut.ups_event
   event_data:
     ups_name: !input nut_ups_name
     notify_type: LOWBATT
-  id: low_battery
+  id: low
   enabled: '{{ use_events }}'
-- trigger: template
-  value_template: "{{ 'LB' in (states(status_entity) | string).split() }}"
-  id: low_battery
-  enabled: '{{ not use_events }}'
-# The replacement request comes from the status code in both modes: the app repeats its own
-# event every twelve hours, the status code changes once.
-- trigger: template
-  value_template: "{{ 'RB' in (states(status_entity) | string).split() }}"
-  id: replace_battery
-- trigger: template
-  value_template: >-
-    {{ alarm_entity | length > 0
-       and states(alarm_entity) | string | trim not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
-  id: alarm
-- trigger: template
-  value_template: >-
-    {%- set tokens = (states(status_entity) | string).split() -%}
-    {{ 'OB' not in tokens and ('CHRG' in tokens or 'DISCHRG' in tokens) }}
-  id: unseen_battery_use
-  enabled: '{{ report_unseen_battery_use and not use_events }}'
 - trigger: state
   entity_id: !input status_sensor
-  to: unavailable
-  for:
-    seconds: !input unreachable_delay
-  id: unreachable
-# A UPS already unreachable when Home Assistant starts never changes to « unavailable ».
+  to:
+  id: check
+# Catches up everything that no trigger can announce: elapsed delays, app event that was lost,
+# reload of the automation, alarm that replaces another one.
+- trigger: time_pattern
+  minutes: /1
+  id: check
 - trigger: homeassistant
   event: start
-  id: startup
+  id: start
 variables:
+  status_entity: !input status_sensor
+  memory_entity: !input memory
   battery_entity: !input battery_sensor
   runtime_entity: !input runtime_sensor
+  alarm_entity: !input alarm_sensor
   display_name: !input display_name
+  nut_ups_name: !input nut_ups_name
+  report_unseen_battery_use: !input report_unseen_battery_use
   short_use_delay: !input short_use_delay
   unreachable_delay: !input unreachable_delay
   app_slug: !input restart_app
@@ -258,13 +257,29 @@ variables:
     unreachable: !input level_unreachable
     reachable_again: !input level_reachable_again
   logging: !input logging
+  use_events: '{{ nut_ups_name | length > 0 }}'
   ups_name: >-
     {%- set device = device_id(status_entity) -%}
     {%- if display_name | trim | length > 0 -%}{{ display_name | trim }}
     {%- elif device -%}{{ device_attr(device, 'name_by_user') or device_attr(device, 'name') }}
     {%- else -%}{{ state_attr(status_entity, 'friendly_name') or status_entity }}{%- endif -%}
   notification_id: '{{ "ups_watch_" ~ sha256(this.entity_id)[:12] }}'
+  # The identifier of the automation does not change when it is renamed. Literal prefix: a hash
+  # made only of digits would be read as a number.
+  owner: '{{ "u" ~ sha256(this.attributes.id | default(this.entity_id, true))[:8] }}'
+  signal: >-
+    {{ trigger.id if trigger is defined and trigger.id is defined
+       and trigger.id in ['battery', 'mains', 'low', 'start'] else 'check' }}
+  memory_raw: '{{ states(memory_entity) | string }}'
   errors: '@template:validation'
+  plan: '@template:plan'
+conditions:
+# Without anything to do, the check of every minute leaves neither a trace nor a logbook entry. A
+# configuration error is reported again every five minutes.
+- condition: template
+  value_template: >-
+    {{ signal != 'check' or plan.changed or plan.restart or plan.wait > 0 or plan.events | count > 0
+       or (errors | count > 0 and now().minute % 5 == 0) }}
 actions:
 - if: '{{ errors | count > 0 }}'
   then:
@@ -278,176 +293,40 @@ actions:
       logger: ups_watch
       level: warning
       message: '{{ this.entity_id }}: {{ errors | join(" ") }}'
+  # Remembered when the helper is usable, so that the alert is removed once the settings are valid.
+  - if: >-
+      {%- set kept = memory_raw[4:] | from_json({}) if memory_raw.startswith('up1:') else {} -%}
+      {{ kept is mapping and kept.get('o') == owner }}
+    then:
+    - action: input_text.set_value
+      target: {entity_id: '{{ memory_entity }}'}
+      data:
+        value: 'up1:{{ dict(memory_raw[4:] | from_json, e=1) | to_json }}'
   - stop: Invalid configuration.
-- choose:
-  # ------------------------------------------------------------------ switch to battery
-  - conditions:
-    - condition: trigger
-      id: on_battery
+# The settings are valid: no effect when no alert is displayed.
+- action: persistent_notification.dismiss
+  data: {notification_id: '{{ notification_id }}'}
+- repeat:
     sequence:
+    # Evaluated again here: other runs may have changed the memory while this one was queued.
     - variables:
-        started: '{{ now().timestamp() }}'
-    # A quick return to mains power is a single « short battery use » message.
-    - if: '{{ short_use_delay > 0 }}'
+        memory_raw: '{{ states(memory_entity) | string }}'
+    - variables:
+        plan: '@template:plan'
+    # Written before the messages: a message is never sent twice, even when an action fails.
+    - if: '{{ plan.changed }}'
       then:
-      - wait_for_trigger: &back_on_mains_triggers
-        - trigger: event
-          event_type: nut.ups_event
-          event_data:
-            ups_name: !input nut_ups_name
-            notify_type: ONLINE
-        - trigger: template
-          value_template: >-
-            {%- set state = states(status_entity) | string -%}
-            {{ state not in ['unavailable', 'unknown'] and 'OB' not in state.split() }}
-        timeout:
-          seconds: '{{ short_use_delay }}'
-        continue_on_timeout: true
-      - if: '{{ wait.trigger is not none }}'
-        then:
-        - variables:
-            elapsed: '{{ (now().timestamp() - started) | round(0) | int }}'
-        # Measures read when the message is written, not when the run started.
-        - &measures
-          variables:
-            charge_text: >-
-              {%- set value = states(battery_entity) if battery_entity | length > 0 else 'unknown' -%}
-              {{ (value | float | round(0) | int) ~ ' %' if value | is_number else 'unknown' }}
-            runtime_text: >-
-              {%- if runtime_entity | length > 0 and states(runtime_entity) | is_number -%}
-                {%- set unit = state_attr(runtime_entity, 'unit_of_measurement') -%}
-                {%- set value = states(runtime_entity) | float -%}
-                {%- set seconds = value * 60 if unit == 'min' else (value * 3600 if unit == 'h' else value) -%}
-                {{ (seconds / 60) | round(0) | int }} min
-              {%- else -%}unknown{%- endif -%}
-            duration_text: >-
-              {%- set seconds = elapsed | default(0) | int(0) -%}
-              {%- if seconds < 60 -%}{{ seconds }} s
-              {%- elif seconds < 3600 -%}{{ seconds // 60 }} min {{ '%02d' | format(seconds % 60) }} s
-              {%- else -%}{{ seconds // 3600 }} h {{ '%02d' | format((seconds % 3600) // 60) }} min{%- endif -%}
-        - variables:
-            ups_event: short_use
-            ups_title: '⚡ {{ ups_name }}: short battery use'
-            ups_message: >-
-              The UPS ran on battery for {{ duration_text }} (voltage dip or very short power cut).
-              Battery {{ charge_text }}.
-        - &notify
-          sequence:
-          - variables:
-              ups_level: '{{ levels[ups_event] }}'
-          - if: '{{ logging }}'
-            then:
-            - action: system_log.write
-              data:
-                logger: ups_watch
-                level: info
-                message: '{{ this.entity_id }}: {{ ups_event }} ({{ ups_level }}) — {{ ups_message }}'
-          - if:
-            - condition: template
-              value_template: '{{ ups_level != "none" }}'
-            - condition: and
-              conditions: !input notification_conditions
-            then:
-            - sequence: !input notification_actions
-        - stop: Short battery use reported.
-    - *measures
-    - variables:
-        ups_event: on_battery
-        ups_title: '🔋 {{ ups_name }}: on battery'
-        ups_message: >-
-          Mains power is lost: the UPS runs on its battery. Battery {{ charge_text }}, estimated
-          runtime {{ runtime_text }}.
-    - *notify
-    - wait_for_trigger: *back_on_mains_triggers
-      timeout:
-        hours: 24
-      continue_on_timeout: false
-    - variables:
-        elapsed: '{{ (now().timestamp() - started) | round(0) | int }}'
-    - *measures
-    - variables:
-        ups_event: back_on_mains
-        ups_title: '🔌 {{ ups_name }}: back on mains power'
-        ups_message: >-
-          Mains power is back after {{ duration_text }} on battery. Battery {{ charge_text }}.
-    - *notify
-  # ------------------------------------------------------------------ battery use seen only through charging
-  - conditions:
-    - condition: trigger
-      id: unseen_battery_use
-    # Charging after a reported « on battery », or after a loss of contact, is not a new event.
-    - condition: template
-      value_template: >-
-        {%- set before = trigger.from_state.state | default('unavailable') | string -%}
-        {{ before not in ['unavailable', 'unknown'] and 'OB' not in before.split() }}
-    sequence:
-    - *measures
-    - variables:
-        ups_event: short_use
-        ups_title: '⚡ {{ ups_name }}: short battery use'
-        ups_message: >-
-          The UPS is charging its battery although it was never seen on battery: it ran on battery
-          for a moment (voltage dip or very short power cut). Battery {{ charge_text }}.
-    - *notify
-  # ------------------------------------------------------------------ low battery
-  - conditions:
-    - condition: trigger
-      id: low_battery
-    sequence:
-    - *measures
-    - variables:
-        ups_event: low_battery
-        ups_title: '🪫 {{ ups_name }}: battery low'
-        ups_message: >-
-          The battery of the UPS is low: the connected devices will soon lose power. Battery
-          {{ charge_text }}, estimated runtime {{ runtime_text }}.
-    - *notify
-  # ------------------------------------------------------------------ battery replacement and alarms
-  - conditions:
-    - condition: trigger
-      id: replace_battery
-    sequence:
-    - variables:
-        ups_event: replace_battery
-        ups_title: '🔧 {{ ups_name }}: replace the battery'
-        ups_message: The UPS reports that its battery must be replaced.
-    - *notify
-  - conditions:
-    - condition: trigger
-      id: alarm
-    sequence:
-    - variables:
-        ups_event: alarm
-        ups_title: '🔧 {{ ups_name }}: alarm'
-        ups_message: 'The UPS reports an alarm: {{ states(alarm_entity) | trim }}'
-    - *notify
-  # ------------------------------------------------------------------ loss of contact
-  - conditions:
-    - condition: trigger
-      id: [unreachable, startup]
-    sequence:
-    # A « condition » step would only end this nested sequence: « stop » ends the run.
-    - if:
-      - condition: trigger
-        id: startup
+      - action: input_text.set_value
+        target: {entity_id: '{{ memory_entity }}'}
+        data:
+          value: '{{ plan.memory }}'
+    # Home Assistant writes the helpers to disk every fifteen minutes, and may itself lose power
+    # before that.
+    - if: '{{ plan.save }}'
       then:
-      - if: "{{ states(status_entity) != 'unavailable' }}"
-        then:
-        - stop: The UPS is reachable at start-up.
-      - variables:
-          start_ts: '{{ now().timestamp() }}'
-      - delay:
-          seconds: '{{ unreachable_delay }}'
-      # Unavailable since before the start: the « unreachable » trigger never fires for it.
-      - if: >-
-          {{ not (states(status_entity) == 'unavailable'
-                  and states[status_entity].last_changed.timestamp() < start_ts) }}
-        then:
-        - stop: Contact restored, or lost after the start (handled by the « unreachable » trigger).
-    - variables:
-        lost_since: '{{ states[status_entity].last_changed.timestamp() }}'
-        restarted: '{{ app_slug | length > 0 }}'
-    - if: '{{ restarted }}'
+      - action: homeassistant.save_persistent_states
+        continue_on_error: true
+    - if: '{{ plan.restart }}'
       then:
       - action: hassio.app_restart
         data:
@@ -460,40 +339,62 @@ actions:
             logger: ups_watch
             level: info
             message: '{{ this.entity_id }}: app {{ app_slug }} restarted, the UPS was unreachable.'
-      - wait_template: "{{ states(status_entity) != 'unavailable' }}"
-        timeout:
-          seconds: '{{ unreachable_delay }}'
-        continue_on_timeout: true
-      - if: '{{ wait.completed }}'
-        then:
+    - repeat:
+        for_each: '{{ plan.events }}'
+        sequence:
+        - variables:
+            event: '{{ repeat.item }}'
+        - variables:
+            text: '@template:message'
+        - variables:
+            ups_event: '{{ event.id }}'
+            ups_level: '{{ levels[event.id] }}'
+            ups_title: '{{ text.title }}'
+            ups_message: '{{ text.message }}'
         - if: '{{ logging }}'
           then:
           - action: system_log.write
             data:
               logger: ups_watch
               level: info
-              message: '{{ this.entity_id }}: the UPS is reachable again after the app restart.'
-        - stop: Contact restored by the app restart.
-    - variables:
-        elapsed: '{{ (now().timestamp() - lost_since) | round(0) | int }}'
-    - *measures
-    - variables:
-        ups_event: unreachable
-        ups_title: '❓ {{ ups_name }}: UPS unreachable'
-        ups_message: >-
-          Home Assistant has received no data from the UPS for {{ duration_text }}{{
-          ' (restarting the app ' ~ app_slug ~ ' did not help)' if restarted else '' }}. A power cut
-          would not be detected. Check the UPS, its USB cable and the NUT server.
-    - *notify
-    - wait_template: "{{ states(status_entity) != 'unavailable' }}"
-      timeout:
-        hours: 24
-      continue_on_timeout: false
-    - variables:
-        elapsed: '{{ (now().timestamp() - lost_since) | round(0) | int }}'
-    - *measures
-    - variables:
-        ups_event: reachable_again
-        ups_title: '✅ {{ ups_name }}: UPS reachable again'
-        ups_message: 'Home Assistant receives data from the UPS again, after {{ duration_text }}.'
-    - *notify
+              message: '{{ this.entity_id }}: {{ ups_event }} ({{ ups_level }}) — {{ ups_message }}'
+        - if:
+          - condition: template
+            value_template: '{{ ups_level != "none" }}'
+          - condition: and
+            conditions: !input notification_conditions
+          then:
+          # A failing action is logged by Home Assistant and does not hold back the next message.
+          - sequence: !input notification_actions
+            continue_on_error: true
+    # Switch to battery not reported yet: the end of the short use delay, a return to mains power
+    # or a low battery, whichever comes first, starts a new evaluation.
+    - if: '{{ plan.wait > 0 }}'
+      then:
+      - wait_for_trigger:
+        - trigger: event
+          event_type: nut.ups_event
+          event_data:
+            ups_name: !input nut_ups_name
+            notify_type: ONLINE
+          id: mains
+        - trigger: event
+          event_type: nut.ups_event
+          event_data:
+            ups_name: !input nut_ups_name
+            notify_type: LOWBATT
+          id: low
+        - trigger: template
+          value_template: >-
+            {%- set state = states(status_entity) | string -%}
+            {{ state not in ['unavailable', 'unknown'] and 'OB' not in state.split() }}
+          id: mains
+        - trigger: template
+          value_template: "{{ 'LB' in (states(status_entity) | string).split() }}"
+          id: low
+        timeout:
+          seconds: '{{ plan.wait }}'
+        continue_on_timeout: true
+      - variables:
+          signal: "{{ wait.trigger.id if wait.trigger is not none else 'due' }}"
+    until: '{{ plan.wait == 0 }}'

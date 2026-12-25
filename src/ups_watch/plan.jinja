@@ -1,0 +1,145 @@
+{#- What the UPS watch has to do now: compares the state of the UPS with the memory.
+    Input: memory_raw (content of the Text helper), signal (what started the evaluation).
+      signal: battery, mains or low (app event, or end of the wait), due (the wait ran out),
+      start (Home Assistant starting), check (every minute, status code change, manual run).
+    Memory: « up1: » followed by a mapping.
+      o: automation it belongs to.
+      p, s: power (mains or battery) and since when.
+      n: 1 when the switch to battery has been reported.
+      l: time of the « battery low » message, 0 when the battery is not low.
+      r: 1 when the battery replacement has been reported.
+      a: fingerprint of the last alarm reported, empty without an alarm.
+      c: 1 when a charge in progress is no news (after a power cut, a loss of contact, a start).
+      u, k, t: loss of contact: since when, step (1 app restarted, 2 reported), time of the
+        app restart.
+      e: 1 while a configuration alert is displayed.
+    Result: dict(memory, changed, save, restart, events, wait).
+      changed: the memory must be written. save: it must also be saved to disk at once.
+      events: messages to send, in order: dict(id, s=duration in seconds, seen).
+      wait: seconds left to know whether the battery use is short, 0 otherwise.
+    Nothing is remembered anywhere else: a restart, a reload or a missed event is caught up at
+    the next evaluation. -#}
+{%- if errors | count > 0 -%}
+  {{ dict(memory='', changed=false, save=false, restart=false, events=[], wait=0) }}
+{%- else -%}
+{%- set now_s = now().timestamp() | int -%}
+{%- set old = memory_raw[4:] | from_json({}) if memory_raw.startswith('up1:') else {} -%}
+{%- set old = old if old is mapping else {} -%}
+{#- Every field gets a safe type; a time in the future (corrected clock) becomes now. -#}
+{%- set ns = namespace(events=[], restart=false, wait=0, save=false, m=dict(
+      o=owner,
+      p='battery' if old.get('p') == 'battery' else 'mains',
+      s=[old.get('s') | int(0), now_s] | min,
+      n=old.get('n') | int(0),
+      l=[old.get('l') | int(0), now_s] | min,
+      r=old.get('r') | int(0),
+      a=old.get('a') if old.get('a') is string else '',
+      c=old.get('c') | int(1),
+      u=[old.get('u') | int(0), now_s] | min,
+      k=old.get('k') | int(0),
+      t=[old.get('t') | int(0), now_s] | min,
+      e=0)) -%}
+{%- set status = states(status_entity) | string -%}
+{%- set tokens = status.split() -%}
+{%- set known = status not in ['unavailable', 'unknown'] and tokens | count > 0 -%}
+{%- set on_battery = 'OB' in tokens -%}
+
+{#- Loss of contact, first: its end is announced before what the UPS then says. -#}
+{%- if status == 'unavailable' -%}
+  {%- set since = states[status_entity].last_changed.timestamp() | int -%}
+  {%- if now_s - since >= unreachable_delay -%}
+    {%- if ns.m.k == 0 and app_slug | length > 0 -%}
+      {%- set ns.restart = true -%}
+      {%- set ns.m = dict(ns.m, u=since, k=1, t=now_s) -%}
+    {%- elif ns.m.k == 0 or (ns.m.k == 1 and now_s - ns.m.t >= unreachable_delay) -%}
+      {%- set ns.m = dict(ns.m, u=ns.m.u if ns.m.k == 1 else since, k=2) -%}
+      {%- set ns.events = ns.events + [dict(id='unreachable', s=now_s - ns.m.u, seen=true)] -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- elif known and ns.m.k > 0 -%}
+  {%- if ns.m.k == 2 -%}
+    {%- set ns.events = ns.events + [dict(id='reachable_again', s=now_s - ns.m.u, seen=true)] -%}
+  {%- endif -%}
+  {%- set ns.m = dict(ns.m, u=0, k=0, t=0) -%}
+{%- endif -%}
+
+{#- Power. An app event is immediate, while the status code can be one minute late: with the
+    events, the status code only contradicts the memory two minutes after the last change. It
+    then replaces an event that was never received. -#}
+{%- set believed = ns.m.p == 'battery' -%}
+{%- set trusted = known and (not use_events or now_s - ns.m.s > 120) -%}
+{%- set battery = true if signal == 'battery' else (false if signal == 'mains'
+      else (on_battery if trusted else believed)) -%}
+{%- if battery and not believed -%}
+  {%- set ns.save = true -%}
+  {%- set ns.m = dict(ns.m, p='battery', s=now_s, n=0) -%}
+{%- elif believed and not battery -%}
+  {%- set ns.save = true -%}
+  {%- set ns.events = ns.events + [dict(id='back_on_mains' if ns.m.n == 1 else 'short_use',
+                                        s=now_s - ns.m.s, seen=true)] -%}
+  {%- set ns.m = dict(ns.m, p='mains', s=now_s, n=0, c=1) -%}
+{%- endif -%}
+{#- With the app events, « low battery » is read from the status code only on battery: after a long
+    power cut, it stays there while the battery charges. -#}
+{%- set low = signal == 'low' or (known and 'LB' in tokens and (on_battery or not use_events)) -%}
+{#- Not reported yet: a quick return to mains power is a single « short battery use » message.
+    With a low battery there is no time to wait. -#}
+{%- if ns.m.p == 'battery' and ns.m.n == 0 -%}
+  {%- set left = short_use_delay - (now_s - ns.m.s) -%}
+  {%- if low or signal == 'due' or left <= 0 -%}
+    {%- set ns.save = true -%}
+    {%- set ns.m = dict(ns.m, n=1) -%}
+    {%- set ns.events = ns.events + [dict(id='on_battery', s=0, seen=true)] -%}
+  {%- else -%}
+    {%- set ns.wait = left -%}
+  {%- endif -%}
+{%- endif -%}
+
+{#- Low battery: once per power cut. On mains, forgotten when the UPS no longer says so; the two
+    minutes leave the status code the time to follow an app event. -#}
+{%- if low and ns.m.l == 0 -%}
+  {%- set ns.save = true -%}
+  {%- set ns.m = dict(ns.m, l=now_s) -%}
+  {%- set ns.events = ns.events + [dict(id='low_battery', s=0, seen=true)] -%}
+{%- elif ns.m.l > 0 and known and not low and ns.m.p == 'mains' and now_s - ns.m.l > 120 -%}
+  {%- set ns.m = dict(ns.m, l=0) -%}
+{%- endif -%}
+
+{#- Charge without a battery use seen before it, status code only. -#}
+{%- if report_unseen_battery_use and not use_events -%}
+  {%- set charging = known and not on_battery and ('CHRG' in tokens or 'DISCHRG' in tokens) -%}
+  {%- if status == 'unavailable' or (signal == 'start' and charging) -%}
+    {%- set ns.m = dict(ns.m, c=1) -%}
+  {%- elif charging and ns.m.c == 0 -%}
+    {%- set ns.m = dict(ns.m, c=1) -%}
+    {%- set ns.events = ns.events + [dict(id='short_use', s=0, seen=false)] -%}
+  {%- elif known and not on_battery and not charging -%}
+    {%- set ns.m = dict(ns.m, c=0) -%}
+  {%- endif -%}
+{%- endif -%}
+
+{#- Battery replacement, always from the status code: the app repeats its own event every twelve
+    hours. -#}
+{%- if known and ('RB' in tokens) != (ns.m.r == 1) -%}
+  {%- set ns.m = dict(ns.m, r=1 if 'RB' in tokens else 0) -%}
+  {%- if ns.m.r == 1 -%}
+    {%- set ns.events = ns.events + [dict(id='replace_battery', s=0, seen=true)] -%}
+  {%- endif -%}
+{%- endif -%}
+
+{#- Alarm: every text different from the last one reported. Unknown means « no alarm ». -#}
+{%- if alarm_entity | length > 0 and states(alarm_entity) != 'unavailable' -%}
+  {%- set alarm = states(alarm_entity) | string | trim -%}
+  {%- set mark = '' if alarm in ['', 'unknown', 'none', 'None'] else 'a' ~ sha256(alarm)[:7] -%}
+  {%- if mark != ns.m.a -%}
+    {%- set ns.m = dict(ns.m, a=mark) -%}
+    {%- if mark != '' -%}
+      {%- set ns.events = ns.events + [dict(id='alarm', s=0, seen=true)] -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endif -%}
+
+{%- set memory = 'up1:' ~ (ns.m | to_json) -%}
+{{ dict(memory=memory, changed=memory != memory_raw, save=ns.save, restart=ns.restart,
+        events=ns.events, wait=ns.wait) }}
+{%- endif -%}

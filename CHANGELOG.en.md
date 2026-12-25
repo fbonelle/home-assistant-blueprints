@@ -2,6 +2,15 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## UPS watch 2026.12.3.1 — 2026-12-25
+
+- **New required setting**: one Text helper per UPS (**Text helper that keeps the state of the UPS**), maximum length 255. It remembers the power state and what has already been reported.
+- The return of mains power and the return of contact are no longer lost when they happen while the alert is being sent, during a restart of Home Assistant or after more than 24 hours. Their duration is the real one.
+- A power cut in progress when Home Assistant starts is reported. The status code replaces an event of the Network UPS Tools app that was not received.
+- A loss of contact during a power cut no longer repeats the messages, and a battery to replace is no longer reported again after a restart.
+- An alarm that replaces another one is reported.
+- A failing notification action no longer holds back the next message, and the configuration alert disappears once the settings are corrected.
+
 ## Notification system 2026.12.3.1 — Battery watch 2026.12.3.1 — 2026-12-25
 
 - Notifications: at night, messages really arrive without a sound on iPhone. The word `none` was sent in a form the iOS app does not recognise. The new **Levels that ring at night** setting chooses the levels that ring anyway (`critical` by default); `critical` always rings. The ntfy fallback follows the same rule.

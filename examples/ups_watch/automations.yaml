@@ -8,6 +8,7 @@
     path: fbonelle/ups_watch.yaml
     input:
       status_sensor: sensor.living_room_ups_status_code
+      memory: input_text.ups_watch_living_room
       display_name: Living room UPS
       nut_ups_name: living_room_ups
       battery_sensor: sensor.living_room_ups_battery_charge
@@ -29,6 +30,7 @@
     path: fbonelle/ups_watch.yaml
     input:
       status_sensor: sensor.office_ups_status_code
+      memory: input_text.ups_watch_office
       display_name: Office UPS
       battery_sensor: sensor.office_ups_battery_charge
       runtime_sensor: sensor.office_ups_battery_runtime

@@ -2,6 +2,19 @@
 {%- if not status_entity.startswith('sensor.') or states[status_entity] is none -%}
   {%- set ns.errors = ns.errors + ['Choose the « Status code » sensor of the UPS (NUT integration).'] -%}
 {%- endif -%}
+{%- if not (memory_entity is string and memory_entity.startswith('input_text.'))
+      or states[memory_entity] is none or memory_raw == 'unavailable' -%}
+  {%- set ns.errors = ns.errors + ['Choose an existing Text helper to keep the state of the UPS.'] -%}
+{%- elif state_attr(memory_entity, 'max') | int(0) < 255 -%}
+  {%- set ns.errors = ns.errors + ['The Text helper is too short: set its maximum length to 255.'] -%}
+{%- else -%}
+  {#- Content that cannot be read is replaced; readable content of something else is kept. -#}
+  {%- set kept = memory_raw[4:] | from_json({}) if memory_raw.startswith('up1:') else {} -%}
+  {%- if (memory_raw not in ['', 'unknown'] and not memory_raw.startswith('up1:'))
+        or (kept is mapping and kept.get('o', owner) != owner) -%}
+    {%- set ns.errors = ns.errors + ['The Text helper is already used by something else: choose another one, or empty it.'] -%}
+  {%- endif -%}
+{%- endif -%}
 {%- for entity in [battery_entity, runtime_entity, alarm_entity] -%}
   {%- if entity | length > 0 and (not entity.startswith('sensor.') or states[entity] is none) -%}
     {%- set ns.errors = ns.errors + ['An optional sensor no longer exists: ' ~ entity ~ '.'] -%}

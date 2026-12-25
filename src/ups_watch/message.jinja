@@ -1,0 +1,42 @@
+{#- Title and text of one event of the plan. Input: event, dict(id, s, seen). The measures are read
+    when the message is written. -#}
+{%- set value = states(battery_entity) if battery_entity | length > 0 else 'unknown' -%}
+{%- set charge = (value | float | round(0) | int) ~ ' %' if value | is_number else 'unknown' -%}
+{%- if runtime_entity | length > 0 and states(runtime_entity) | is_number -%}
+  {%- set unit = state_attr(runtime_entity, 'unit_of_measurement') -%}
+  {%- set value = states(runtime_entity) | float -%}
+  {%- set seconds = value * 60 if unit == 'min' else (value * 3600 if unit == 'h' else value) -%}
+  {%- set runtime = (seconds / 60) | round(0) | int ~ ' min' -%}
+{%- else -%}
+  {%- set runtime = 'unknown' -%}
+{%- endif -%}
+{%- set s = event.s | int(0) -%}
+{%- if s < 60 -%}{%- set duration = s ~ ' s' -%}
+{%- elif s < 3600 -%}{%- set duration = s // 60 ~ ' min ' ~ '%02d' | format(s % 60) ~ ' s' -%}
+{%- else -%}{%- set duration = s // 3600 ~ ' h ' ~ '%02d' | format((s % 3600) // 60) ~ ' min' -%}
+{%- endif -%}
+{%- set texts = dict(
+  on_battery=['🔋', 'on battery',
+    'Mains power is lost: the UPS runs on its battery. Battery ' ~ charge ~ ', estimated runtime ' ~ runtime ~ '.'],
+  short_use=['⚡', 'short battery use',
+    'The UPS ran on battery for ' ~ duration ~ ' (voltage dip or very short power cut). Battery ' ~ charge ~ '.'
+    if event.seen else
+    'The UPS is charging its battery although it was never seen on battery: it ran on battery for a moment '
+    ~ '(voltage dip or very short power cut). Battery ' ~ charge ~ '.'],
+  back_on_mains=['🔌', 'back on mains power',
+    'Mains power is back after ' ~ duration ~ ' on battery. Battery ' ~ charge ~ '.'],
+  low_battery=['🪫', 'battery low',
+    'The battery of the UPS is low: the connected devices will soon lose power. Battery ' ~ charge
+    ~ ', estimated runtime ' ~ runtime ~ '.'],
+  replace_battery=['🔧', 'replace the battery', 'The UPS reports that its battery must be replaced.'],
+  alarm=['🔧', 'alarm',
+    'The UPS reports an alarm: ' ~ (states(alarm_entity) | trim if alarm_entity | length > 0 else '')],
+  unreachable=['❓', 'UPS unreachable',
+    'Home Assistant has received no data from the UPS for ' ~ duration
+    ~ (' (restarting the app ' ~ app_slug ~ ' did not help)' if app_slug | length > 0 else '')
+    ~ '. A power cut would not be detected. Check the UPS, its USB cable and the NUT server.'],
+  reachable_again=['✅', 'UPS reachable again',
+    'Home Assistant receives data from the UPS again, after ' ~ duration ~ '.'],
+) -%}
+{%- set text = texts[event.id] -%}
+{{ dict(title=text[0] ~ ' ' ~ ups_name ~ ': ' ~ text[1], message=text[2]) }}
