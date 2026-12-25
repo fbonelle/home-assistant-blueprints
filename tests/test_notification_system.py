@@ -22,10 +22,12 @@ from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
 from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
 from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
+from homeassistant.components.notify import NotifyEntity, NotifyEntityFeature
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity as entity_helper
+from homeassistant.helpers import config_validation as cv, entity as entity_helper
 from homeassistant.helpers import entity_registry as er, issue_registry as ir, label_registry as lr
+from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
@@ -33,7 +35,7 @@ from homeassistant.util.yaml import load_yaml
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = {
     'script': ['channel_sender.yaml', 'dispatcher.yaml', 'text_to_speech.yaml'],
-    'automation': ['mobile_relay.yaml'],
+    'automation': ['mobile_relay.yaml', 'monthly_test.yaml'],
 }
 PACKAGE = ROOT / 'examples/notification_system/package.yaml'
 DISPATCH = 'notify_dispatch_global'
@@ -49,7 +51,8 @@ OUTBOUND = {
 
 
 class NotifyEnv:
-    async def setup(self, path, sender=None, dispatcher=None, tts=None, relay=None, before_start=None, memory_max=255):
+    async def setup(self, path, sender=None, dispatcher=None, tts=None, relay=None, monthly=None, before_start=None,
+                    memory_max=255):
         # Wednesday 11 November 2026, 10:00 in Paris: daytime, outside the night window.
         self.now = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
         self.hass = core.HomeAssistant(str(path))
@@ -61,6 +64,8 @@ class NotifyEnv:
         self.patches = [
             patch.object(dt_util, 'now', lambda time_zone=None: self.now.astimezone(time_zone or dt_util.get_default_time_zone())),
             patch.object(dt_util, 'utcnow', lambda: self.now),
+            # Imported by name there: date of the last run of an automation.
+            patch('homeassistant.helpers.script.utcnow', lambda: self.now),
             patch.object(core, 'time', SimpleNamespace(time=lambda: self.now.timestamp())),
             patch.object(entity_helper, 'timer', lambda: self.now.timestamp()),
         ]
@@ -95,6 +100,7 @@ class NotifyEnv:
         scripts['tts_engine']['use_blueprint']['input'].update(tts or {})
         automations = package['automation']
         automations[0]['use_blueprint']['input'].update(relay or {})
+        automations[1]['use_blueprint']['input'].update(monthly or {})
         self.package = package
         assert await async_setup_component(self.hass, 'script', {'script': scripts})
         if before_start:
@@ -104,7 +110,8 @@ class NotifyEnv:
         await self.drain()
         for name in ['notify_send_channel', DISPATCH, 'tts_engine']:
             assert self.hass.states.get(f'script.{name}') is not None, name
-        assert self.hass.states.get('automation.notifications_mobile_relay') is not None
+        for name in ['mobile_relay', 'monthly_test']:
+            assert self.hass.states.get(f'automation.notifications_{name}') is not None, name
         return self
 
     def _recorder(self, name):
@@ -474,6 +481,49 @@ async def test_missing_or_known_level_reports_nothing(env, level):
     assert push['data']['group'] == 'ha_info' and not any('Unknown level' in line for line in env.logs())
 
 
+async def test_email_texts_are_escaped(tmp_path):
+    e = await make(tmp_path, sender={'email_heading': 'Home <alert>', 'email_button': 'Open & see'})
+    try:
+        await e.notify(title='CO2 > 1000 & rising', message='Sensor <kitchen>\nOpen "the" window',
+                       level='critical', data={'click': 'https://x.example.org/?a=1&b="2"', 'html': '<ul><li>1</li></ul>'})
+        [mail] = e.sent('smtp.send_message')
+        assert 'CO2 &gt; 1000 &amp; rising</h3>' in mail['html']
+        assert 'Sensor &lt;kitchen&gt;<br>Open &#34;the&#34; window' in mail['html']
+        assert 'Home &lt;alert&gt;</h2>' in mail['html'] and '>Open &amp; see</a>' in mail['html']
+        assert 'href="https://x.example.org/?a=1&amp;b=&#34;2&#34;"' in mail['html']
+        # HTML on purpose, and plain text parts: left as they are.
+        assert '<ul><li>1</li></ul>' in mail['html']
+        assert mail['title'] == '🚨 ALERT: CO2 > 1000 & rising' and mail['message'] == 'Sensor <kitchen>\nOpen "the" window'
+    finally:
+        await e.close()
+
+
+async def test_ntfy_without_link_or_icon(env):
+    """ntfy refuses an empty link: the keys without a value are left out."""
+    await env.hass.services.async_call('script', 'notify_send_channel', {'channel': 'ntfy', 'title': 'A', 'message': 'B'},
+                                       blocking=True, return_response=True)
+    [push] = env.sent('ntfy.publish')
+    assert push == {'entity_id': 'notify.ntfy_technical', 'title': 'A', 'message': 'B', 'priority': 3, 'tags': [],
+                    'markdown': True}
+
+
+async def test_texts_of_the_phone_are_configurable(tmp_path):
+    e = await make(tmp_path, dispatcher={'critical_subtitle': '🚨 URGENCE', 'technical_subtitle': '🔧 SYSTÈME',
+                                         'fallback_prefix': 'Secours ntfy :'}, relay={'default_title': 'Message'})
+    try:
+        await e.notify(title='Leak', message='Cellar', level='critical')
+        await e.notify(title='Boiler', message='Hot', level='warning')
+        e.failing.add('ntfy.publish')
+        await e.notify(title='Backup', message='Done', level='technical')
+        await e.hass.services.async_call('persistent_notification', 'create', {'message': 'x', 'notification_id': 'n'}, blocking=True)
+        await e.drain()
+        found = [(c['title'], c['data']['subtitle']) for c in e.sent('notify.mobile_app_my_phone')]
+        assert found == [('Leak', '🚨 URGENCE'), ('Boiler', '⚠️ WARNING'), ('Secours ntfy : Backup', '🔧 SYSTÈME'),
+                         ('Message', 'ℹ️ INFO')]
+    finally:
+        await e.close()
+
+
 async def test_email_attachment_forms(env):
     await env.notify(title='Doorbell', message='Visitor', level='critical',
                      data={'snapshot_file': '/local/snapshots/porte.jpg', 'click': '/lovelace/camera'})
@@ -833,3 +883,108 @@ async def test_critical_sonos_volume_is_scoped_to_clip(env):
     assert (uri.scheme, uri.netloc, uri.path) == ('media-source', 'tts', '/tts.piper')
     assert parse_qs(uri.query)['message'] == ['Door. A & B?']
     assert not env.sent('media_player.volume_set')
+
+
+# --- Monthly test -----------------------------------------------------------------------------
+
+class Channel(NotifyEntity):
+    """A real notification entity: Home Assistant dates it only when the send succeeds."""
+    _attr_supported_features = NotifyEntityFeature.TITLE
+
+    def __init__(self, name):
+        self.entity_id, self._attr_name = f'notify.{name}', name.replace('_', ' ').capitalize()
+        self.received, self.refuses = [], False
+
+    async def async_send_message(self, message, title=None):
+        if self.refuses:
+            raise HomeAssistantError('refused')
+        self.received.append((title, message))
+
+
+async def monthly(tmp_path, channels=('phone', 'topic', 'mailbox'), **inputs):
+    e = await make(tmp_path, monthly={'notify_entities': [f'notify.{c}' for c in channels], **inputs})
+    e.hass.states.async_set('tts.piper', 'unknown', {'friendly_name': 'Piper'})
+    e.hass.states.async_set('media_player.bureau', 'idle', {'friendly_name': 'Office speaker'})
+    # The notify integration needs the web server: only its entities and its action are set up.
+    component = EntityComponent(logging.getLogger('notify'), 'notify', e.hass)
+    component.async_register_entity_service('send_message', {'message': cv.string, 'title': cv.string}, '_async_send_message')
+    e.channels = {c: Channel(c) for c in channels}
+    await component.async_add_entities(e.channels.values())
+    await e.drain()
+
+    async def run(skip=True):
+        before = len(e.sent('notify.mobile_app_my_phone'))
+        await e.hass.services.async_call('automation', 'trigger', {
+            'entity_id': 'automation.notifications_monthly_test', 'skip_condition': skip}, blocking=True)
+        await e.drain()
+        return e.sent('notify.mobile_app_my_phone')[before:]
+    e.run = run
+    return e
+
+
+async def test_monthly_test_when_everything_works(tmp_path):
+    e = await monthly(tmp_path)
+    try:
+        [result] = await e.run()
+        for channel in e.channels.values():
+            assert channel.received == [('Monthly test of the alerts', 'This channel works. Nothing to do.')]
+        assert result['title'] == 'Monthly test: everything works' and result['data']['group'] == 'ha_info'
+        assert result['message'].startswith('✅ Phone, Topic, Mailbox, ') and result['message'].endswith('Piper')
+        assert '❌' not in result['message'] and e.sent('tts.speak') == []
+        assert result['data']['tag'] == 'sys_disp_monthly_test'
+    finally:
+        await e.close()
+
+
+async def test_monthly_test_names_what_does_not_work(tmp_path):
+    e = await monthly(tmp_path)
+    try:
+        assert '❌' not in (await e.run())[0]['message']
+        # Refused by the service, although an earlier send succeeded; speaker switched off.
+        e.now += timedelta(days=28)
+        e.channels['topic'].refuses = True
+        e.hass.states.async_set('media_player.bureau', 'unavailable', {'friendly_name': 'Office speaker'})
+        [result] = await e.run()
+        assert result['title'].startswith('⚠️') and result['data']['group'] == 'ha_warning'
+        assert result['message'].splitlines()[0] == '❌ Topic, Office speaker'
+        assert '✅ Phone, Mailbox, ' in result['message'] and result['data']['url'] == '/config/logs'
+        assert len(e.channels['mailbox'].received) == 2
+    finally:
+        await e.close()
+
+
+async def test_monthly_test_reports_missing_entities_label_and_speech_engine(tmp_path):
+    e = await monthly(tmp_path, channels=('phone', 'topic'), tts_entity='tts.gone', speaker_label='gone',
+                      notify_entities=['notify.phone', 'notify.removed', 'notify.topic'])
+    try:
+        e.channels['phone']._attr_available = False
+        e.channels['phone'].async_write_ha_state()
+        [result] = await e.run()
+        assert result['message'] == '❌ Phone, notify.removed, tts.gone, gone\n✅ Topic'
+    finally:
+        await e.close()
+
+
+async def test_monthly_test_without_speech(tmp_path):
+    e = await monthly(tmp_path, tts_entity='', speaker_label='')
+    try:
+        assert (await e.run())[0]['message'] == '✅ Phone, Topic, Mailbox'
+    finally:
+        await e.close()
+
+
+async def test_monthly_test_runs_once_a_month_and_catches_up(tmp_path):
+    e = await monthly(tmp_path)
+    try:
+        def day(month, number):
+            e.now = datetime(2027, month, number, 11, 0, tzinfo=UTC)
+        ran = []
+        # Every day of three months; Home Assistant stopped on Wednesday 3 February.
+        for month, length in [(1, 31), (2, 28), (3, 31)]:
+            for number in range(1, length + 1):
+                day(month, number)
+                if (month, number) != (2, 3) and await e.run(skip=False):
+                    ran.append((month, number))
+        assert ran == [(1, 6), (2, 10), (3, 3)]
+    finally:
+        await e.close()

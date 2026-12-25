@@ -65,6 +65,14 @@ blueprint:
           selector:
             text:
               multiple: true
+    texts:
+      name: Texts
+      input:
+        default_title:
+          name: Title of a notification that has none
+          default: System alert
+          selector:
+            text: {}
     repairs:
       name: Repairs
       input:
@@ -121,6 +129,7 @@ variables:
   warning_markers: !input warning_markers
   technical_markers: !input technical_markers
   repairs_title: !input repairs_title
+  default_title: !input default_title
   # Repairs reach the relay through their own events: there is no notification then.
   about_repairs: "{{ trigger.id in ['repairs', 'start'] }}"
   notification_id: "{{ '' if about_repairs else trigger.notification.notification_id | default('', true) | string | trim }}"
@@ -194,7 +203,7 @@ actions:
         sequence:
           - action: "{{ dispatcher_script }}"
             data:
-              title: "{{ trigger.notification.title | default('System alert', true) }}"
+              title: "{{ trigger.notification.title | default(default_title, true) }}"
               message: "{{ trigger.notification.message | default('No details given.', true) }}"
               target: "{{ target }}"
               level: "{{ level }}"

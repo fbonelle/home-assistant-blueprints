@@ -304,9 +304,9 @@ sequence:
           - variables:
               ntfy_entity: "{{ ntfy_critical_entity if is_critical and ntfy_critical_entity else ntfy_default_entity }}"
           - variables:
-              # Payload built as a single mapping: optional keys (attachment, buttons) are
-              # added only when they have a value, since ntfy rejects an empty attachment
-              # or an empty list of buttons.
+              # Payload built as a single mapping: optional keys (link, icon, attachment,
+              # buttons) are added only when they have a value, since ntfy rejects an empty
+              # one.
               payload: >
                 {% set p = {
                   "entity_id": ntfy_entity,
@@ -314,10 +314,14 @@ sequence:
                   "message": message,
                   "priority": priority | int(3),
                   "tags": tags,
-                  "click": click_url,
-                  "icon": icon_url,
                   "markdown": true
                 } %}
+                {% if click_url | string | trim not in ['', 'None'] %}
+                  {% set p = dict(p, click=click_url) %}
+                {% endif %}
+                {% if icon_url | string | trim not in ['', 'None'] %}
+                  {% set p = dict(p, icon=icon_url) %}
+                {% endif %}
                 {% if attach_file is defined and attach_file | string not in ['', 'None'] %}
                   {% set p = dict(p, attach=attach_file) %}
                 {% endif %}
@@ -482,32 +486,34 @@ sequence:
               link: >
                 {% set l = click_url | default('') | string | trim %}
                 {{ home_url if l in ['', 'None'] else l }}
+              # Every text is escaped (| e): a title or a message containing <, > or & is shown
+              # as written instead of breaking the page. Only extra_html is HTML on purpose.
               html_content: >
                 <!DOCTYPE html>
                 <html>
                 <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 20px; background-color: #f4f4f4;">
                 <div style="background-color: #fff; border: 1px solid #ddd; max-width: 600px; margin: 0 auto; box-shadow: 0 2px 5px rgba(0,0,0,0.1); border-radius: 8px; overflow: hidden;">
                 <div style="text-align: center; padding: 20px; background-color: #ffffff; border-bottom: 1px solid #eee;">
-                <img src="{{ email_logo }}" width="64" height="64" alt="Home Assistant" style="display: inline-block;">
+                <img src="{{ email_logo | e }}" width="64" height="64" alt="Home Assistant" style="display: inline-block;">
                 </div>
                 <div style="background-color: {{ color_hex }}; color: white; padding: 15px; text-align: center;">
-                <h2 style="margin: 0; text-transform: uppercase; font-size: 20px;">{{ email_heading }}</h2>
+                <h2 style="margin: 0; text-transform: uppercase; font-size: 20px;">{{ email_heading | e }}</h2>
                 </div>
                 <div style="padding: 25px;">
-                <h3 style="color: {{ color_hex }}; margin-top: 0; font-size: 18px;">{{ title }}</h3>
+                <h3 style="color: {{ color_hex }}; margin-top: 0; font-size: 18px;">{{ title | string | e }}</h3>
                 <p style="font-size: 16px; line-height: 1.6; margin-bottom: 25px;">
-                {{ message | replace('\n', '<br>') }}
+                {{ message | string | e | replace('\n', '<br>') }}
                 {% if extra_html | default('') | string | length > 0 %}
                 <br><br>{{ extra_html }}
                 {% endif %}
                 </p>
                 {% if attach_kind != 'none' %}
                 <div style="text-align: center; margin-bottom: 25px;">
-                <img src="{{ img_src }}" alt="Snapshot" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #eee;">
+                <img src="{{ img_src | e }}" alt="Snapshot" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #eee;">
                 </div>
                 {% endif %}
                 <div style="text-align: center; margin-bottom: 30px;">
-                <a href="{{ link }}" style="background-color: {{ color_hex }}; color: white; padding: 12px 25px; text-decoration: none; font-weight: bold; border-radius: 4px; font-size: 14px;">{{ email_button }}</a>
+                <a href="{{ link | e }}" style="background-color: {{ color_hex }}; color: white; padding: 12px 25px; text-decoration: none; font-weight: bold; border-radius: 4px; font-size: 14px;">{{ email_button | e }}</a>
                 </div>
                 </div>
                 </div>

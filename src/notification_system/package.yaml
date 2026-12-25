@@ -3,7 +3,7 @@
 # Example package: complete notification system
 # ==============================================================================
 # Copy into /config/packages/ (homeassistant: packages: !include_dir_named packages) after
-# importing the four blueprints. Replace the example entities with your own. Script
+# importing the five blueprints. Replace the example entities with your own. Script
 # identifiers are free; these ones are used by the automations that send notifications
 # (script.notify_dispatch_global).
 # ==============================================================================
@@ -72,3 +72,17 @@ automation:
         # repairs_title: Repairs to review
         dismissed_prefixes:
           - capfile_energy_manual_
+  # First Wednesday of the month at noon: each channel receives a test message, then the main
+  # phone receives the result.
+  - id: notifications_monthly_test
+    alias: Notifications — Monthly test
+    use_blueprint:
+      path: fbonelle/notification_system/monthly_test.yaml
+      input:
+        dispatcher_script: script.notify_dispatch_global
+        notify_entities:
+          - notify.my_phone
+          - notify.ntfy_technical
+          - notify.smtp_alerts
+        tts_entity: tts.piper
+        speaker_label: tts

@@ -59,9 +59,8 @@ blueprint:
         ntfy_fallback:
           name: Fall back to the mobile app when ntfy fails
           description: >-
-            When the ntfy send fails, the message goes to the mobile app, with the title
-            prefixed by « 🚨 FALLBACK NTFY: ». Does not concern the levels already sent to the
-            mobile app.
+            When the ntfy send fails, the message goes to the mobile app, with a title that says so
+            (Texts section). Does not concern the levels already sent to the mobile app.
           default: true
           selector:
             boolean: {}
@@ -196,6 +195,35 @@ blueprint:
           default: 10
           selector:
             number: {min: 1, max: 11, step: 1, mode: box}
+    texts:
+      name: Texts shown on the phone
+      input:
+        info_subtitle:
+          name: Subtitle of an « info » message (iPhone)
+          default: ℹ️ INFO
+          selector:
+            text: {}
+        warning_subtitle:
+          name: Subtitle of a « warning » message (iPhone)
+          default: ⚠️ WARNING
+          selector:
+            text: {}
+        critical_subtitle:
+          name: Subtitle of a « critical » message (iPhone)
+          default: 🚨 EMERGENCY
+          selector:
+            text: {}
+        technical_subtitle:
+          name: Subtitle of a « technical » message (iPhone)
+          default: 🔧 SYSTEM
+          selector:
+            text: {}
+        fallback_prefix:
+          name: Start of the title when ntfy has failed
+          description: Placed before the title, separated by a space.
+          default: '🚨 FALLBACK NTFY:'
+          selector:
+            text: {}
 # Entry point of every notification: the default limit of 10 runs would be felt here first.
 mode: parallel
 max: 25
@@ -265,6 +293,12 @@ variables:
   night_start_hour: !input night_start_hour
   night_end_hour: !input night_end_hour
   night_sound_levels: !input night_sound_levels
+  subtitles:
+    info: !input info_subtitle
+    warning: !input warning_subtitle
+    critical: !input critical_subtitle
+    technical: !input technical_subtitle
+  fallback_prefix: !input fallback_prefix
   speak_levels: !input speak_levels
   speak_present_levels: !input speak_present_levels
   presence_entity: !input presence_entity
@@ -321,11 +355,7 @@ sequence:
         {% elif level == 'warning' %}#FF9800
         {% elif level == 'technical' %}#607D8B
         {% else %}#2196F3{% endif %}
-      ios_subtitle: >
-        {% if level == 'critical' %}🚨 EMERGENCY
-        {% elif level == 'warning' %}⚠️ WARNING
-        {% elif level == 'technical' %}🔧 SYSTEM
-        {% else %}ℹ️ INFO{% endif %}
+      ios_subtitle: "{{ subtitles[level] }}"
       notify_group: "ha_{{ level }}"
       link_path: >
         {% if sdata.get('click') %}{{ sdata.get('click') }}
@@ -573,7 +603,7 @@ sequence:
                     data:
                       channel: mobile
                       target: "{{ target }}"
-                      title: "🚨 FALLBACK NTFY: {{ title }}"
+                      title: "{{ (fallback_prefix ~ ' ' ~ title) | trim }}"
                       message: "{{ message }}"
                       click_url: "{{ link_clean }}"
                       group_tag: "{{ notify_group }}"

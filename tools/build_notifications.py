@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the four notification system blueprints. No Python is installed in Home Assistant."""
+"""Build the five notification system blueprints. No Python is installed in Home Assistant."""
 from pathlib import Path
 import sys
 
@@ -16,6 +16,7 @@ BLUEPRINTS = {
     'dispatcher.yaml': 'blueprints/script/notification_system/dispatcher.yaml',
     'tts.yaml': 'blueprints/script/notification_system/text_to_speech.yaml',
     'relay.yaml': 'blueprints/automation/notification_system/mobile_relay.yaml',
+    'monthly_test.yaml': 'blueprints/automation/notification_system/monthly_test.yaml',
 }
 
 

@@ -2,6 +2,13 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Notification system 2026.12.3.4 — 2026-12-25
+
+- Nouveau blueprint **Monthly test** : une fois par mois, un message de test part sur chaque téléphone, sujet ntfy et adresse e-mail choisi, les enceintes sont contrôlées, et le résultat nomme ce qui ne fonctionne plus.
+- Répartiteur et relais : les textes affichés sur les téléphones (sous-titres iPhone, titre d’un message de secours, titre d’une notification qui n’en a pas) se traduisent dans les réglages.
+- E-mail : un titre ou un texte contenant `<`, `>` ou `&` s’affiche tel quel au lieu de casser la mise en page.
+- ntfy : un message envoyé sans lien ni icône n’est plus refusé.
+
 ## Notification system 2026.12.3.3 — 2026-12-25
 
 - Relais : les nouvelles réparations de Home Assistant (intégration à reconnecter, fonction retirée, redémarrage requis…) peuvent être envoyées sur le téléphone, en un seul message qui liste ce qui reste à faire et s’efface une fois tout traité. Nouveau réglage **Title of the repairs message**, vide par défaut.

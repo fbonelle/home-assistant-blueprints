@@ -1,0 +1,188 @@
+# Source of the « Notifications — Monthly test » blueprint.
+# tools/build_notifications.py adds the version to the name and writes the published file.
+blueprint:
+  name: Notifications — Monthly test
+  description: >-
+    Once a month, sends a test message to each phone, ntfy topic and e-mail address chosen,
+    checks that Home Assistant really handed it over, checks that the speakers are reachable,
+    then sends the result through the dispatcher. A channel that no longer works is thus
+    known that day, and not during a real alert.
+    Guide: https://github.com/fbonelle/home-assistant-blueprints/blob/main/docs/notification_system.en.md
+  domain: automation
+  homeassistant:
+    min_version: '@min_version'  # tools/versioning.py (minimum_ha)
+  source_url: https://github.com/fbonelle/home-assistant-blueprints/blob/main/blueprints/automation/notification_system/monthly_test.yaml
+  author: fbonelle
+  input:
+    schedule:
+      name: Schedule
+      input:
+        test_weekday:
+          name: Day
+          description: >-
+            The test runs on the first one of the month. If Home Assistant was stopped at that
+            time, it runs a week later.
+          default: wed
+          selector:
+            select:
+              options:
+                - {value: mon, label: Monday}
+                - {value: tue, label: Tuesday}
+                - {value: wed, label: Wednesday}
+                - {value: thu, label: Thursday}
+                - {value: fri, label: Friday}
+                - {value: sat, label: Saturday}
+                - {value: sun, label: Sunday}
+        test_time:
+          name: Time
+          default: '12:00:00'
+          selector:
+            time: {}
+    channels:
+      name: Channels to test
+      input:
+        notify_entities:
+          name: Phones, ntfy topics and e-mail addresses
+          description: >-
+            Notification entities, each of which receives the test message. For a phone, choose
+            its entity (notify.my_phone), not the notify.mobile_app_… action: only the entity
+            tells whether the message was refused.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: notify
+        tts_entity:
+          name: Speech engine
+          description: Reported when unavailable. Leave empty when nothing is read aloud.
+          default: ''
+          selector:
+            entity:
+              filter:
+                - domain: tts
+        speaker_label:
+          name: Label of the speakers
+          description: >-
+            Each media player with this label is reported when unavailable. Nothing is read
+            aloud. Leave empty to check no speaker.
+          default: ''
+          selector:
+            label: {}
+    messages:
+      name: Messages
+      input:
+        test_title:
+          name: Title of the test message
+          default: Monthly test of the alerts
+          selector:
+            text: {}
+        test_message:
+          name: Text of the test message
+          default: This channel works. Nothing to do.
+          selector:
+            text:
+              multiline: true
+        dispatcher_script:
+          name: Notification dispatcher
+          description: >-
+            Script created from the « Notifications — Dispatcher » blueprint. It sends the result
+            to the main phone, which tests it as well.
+          selector:
+            entity:
+              filter:
+                - domain: script
+        ok_title:
+          name: Title of the result when everything works
+          default: 'Monthly test: everything works'
+          selector:
+            text: {}
+        failure_title:
+          name: Title of the result when something fails
+          description: Sent as « warning », with the list of what does not work.
+          default: '⚠️ Monthly test: some channels do not work'
+          selector:
+            text: {}
+mode: single
+variables:
+  notify_entities: !input notify_entities
+  tts_entity: !input tts_entity
+  speaker_label: !input speaker_label
+triggers:
+  - trigger: time
+    at: !input test_time
+conditions:
+  - condition: time
+    weekday:
+      - !input test_weekday
+  # First week of the month, or catch-up of a missed test. Within a month, the last test is at
+  # most 28 days old (fifth occurrence of the day): beyond, the one of this month was missed.
+  # One day of margin for the clock changes. An automation that has never run waits for the
+  # first week.
+  - condition: template
+    value_template: >
+      {% set last = as_timestamp(this.attributes.last_triggered, 0) %}
+      {{ now().day <= 7 or (last > 0 and as_timestamp(now()) - last > 29 * 86400) }}
+actions:
+  - variables:
+      started: "{{ as_timestamp(now()) }}"
+  # One after the other, so that a refusal stops neither the others nor the result.
+  - repeat:
+      for_each: !input notify_entities
+      sequence:
+        - action: notify.send_message
+          continue_on_error: true
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            title: !input test_title
+            message: !input test_message
+  - variables:
+      # The state of a notification entity is the date of the last message sent. Home Assistant
+      # writes it only when the send succeeded: an older date, « unknown », « unavailable » or a
+      # missing entity is a failure.
+      channels_failed: >
+        {% set ns = namespace(items=[]) %}
+        {% for e in notify_entities if as_timestamp(states(e), 0) < started | float %}
+          {% set ns.items = ns.items + [e] %}
+        {% endfor %}
+        {{ ns.items }}
+      speakers: >
+        {{ label_entities(speaker_label) | default([], true) | select('match', '^media_player[.]') | list
+           if speaker_label | default('', true) | string | trim != '' else [] }}
+      others_failed: >
+        {% set ns = namespace(items=speakers | select('is_state', ['unavailable', 'unknown']) | list) %}
+        {% if tts_entity | default('', true) | string | trim != ''
+              and (expand(tts_entity) | count == 0 or is_state(tts_entity, 'unavailable')) %}
+          {% set ns.items = ns.items + [tts_entity] %}
+        {% endif %}
+        {% if speaker_label | default('', true) | string | trim != '' and speakers | count == 0 %}
+          {% set ns.items = ns.items + [speaker_label] %}
+        {% endif %}
+        {{ ns.items }}
+  - variables:
+      failed: "{{ channels_failed + others_failed }}"
+      tested: >
+        {{ notify_entities + speakers
+           + ([tts_entity] if tts_entity | default('', true) | string | trim != '' else []) }}
+      # Friendly names, as shown in Home Assistant.
+      failed_names: >
+        {% set ns = namespace(items=[]) %}
+        {% for e in failed %}{% set ns.items = ns.items + [state_attr(e, 'friendly_name') or e] %}{% endfor %}
+        {{ ns.items }}
+      working_names: >
+        {% set ns = namespace(items=[]) %}
+        {% for e in tested if e not in failed %}{% set ns.items = ns.items + [state_attr(e, 'friendly_name') or e] %}{% endfor %}
+        {{ ns.items }}
+  - variables:
+      ok_title: !input ok_title
+      failure_title: !input failure_title
+  - action: !input dispatcher_script
+    data:
+      title: "{{ failure_title if failed else ok_title }}"
+      message: >
+        {% if failed %}{{ '❌ ' ~ failed_names | join(', ') ~ '\n' }}{% endif %}
+        {%- if working_names %}{{ '✅ ' ~ working_names | join(', ') }}{% endif %}
+      level: "{{ 'warning' if failed else 'info' }}"
+      data:
+        notif_id: monthly_test
+        click: "{{ '/config/logs' if failed else '' }}"

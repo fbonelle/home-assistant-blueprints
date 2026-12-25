@@ -2,27 +2,29 @@
 
 **Français** · [English](notification_system.en.md)
 
-Quatre blueprints qui forment un système de notifications complet, avec un seul point d’entrée pour toutes les automatisations. Les formulaires, les messages et la lecture vocale des blueprints sont en anglais ; ce guide cite leurs libellés tels qu’ils apparaissent.
+Cinq blueprints qui forment un système de notifications complet, avec un seul point d’entrée pour toutes les automatisations. Les formulaires, les messages et la lecture vocale des blueprints sont en anglais ; ce guide cite leurs libellés tels qu’ils apparaissent. Les textes affichés sur les téléphones se traduisent dans les réglages (voir **Textes**).
 
 | Blueprint | Type | Rôle |
 |---|---|---|
 | [Notifications — Channel sender](../blueprints/script/notification_system/channel_sender.yaml) | script, parallèle | Envoie sur un seul canal (application mobile, ntfy ou e-mail) et renvoie `success` si l’envoi a abouti. |
 | [Notifications — Dispatcher](../blueprints/script/notification_system/dispatcher.yaml) | script, parallèle | Point d’entrée : choisit les canaux selon le niveau, écarte les doublons, gère la nuit, la bascule de secours et la lecture vocale. |
 | [Notifications — Mobile relay](../blueprints/automation/notification_system/mobile_relay.yaml) | automatisation | Envoie les notifications persistantes de Home Assistant, et ses réparations au choix, au répartiteur. Les efface des téléphones quand elles sont supprimées. |
+| [Notifications — Monthly test](../blueprints/automation/notification_system/monthly_test.yaml) | automatisation | Une fois par mois, envoie un message de test sur chaque canal, vérifie les enceintes et annonce ce qui ne fonctionne plus. |
 | [Notifications — Text-to-speech](../blueprints/script/notification_system/text_to_speech.yaml) | script, file d’attente | Lit le message sur les enceintes étiquetées, une annonce après l’autre. |
 
-Pourquoi quatre et pas un : un blueprint ne produit qu’un script ou qu’une automatisation. L’envoi sur un canal est un script séparé parce que c’est la seule façon, dans Home Assistant, de savoir qu’un envoi a échoué et de basculer sur un autre canal. La lecture vocale est séparée parce qu’elle fonctionne en file d’attente, alors que le répartiteur traite plusieurs notifications à la fois.
+Pourquoi cinq et pas un : un blueprint ne produit qu’un script ou qu’une automatisation. L’envoi sur un canal est un script séparé parce que c’est la seule façon, dans Home Assistant, de savoir qu’un envoi a échoué et de basculer sur un autre canal. La lecture vocale est séparée parce qu’elle fonctionne en file d’attente, alors que le répartiteur traite plusieurs notifications à la fois.
 
 ## Installation
 
-1. Importer les quatre blueprints :
+1. Importer les blueprints (le test mensuel est facultatif) :
    [Channel sender](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotification_system%2Fchannel_sender.yaml) ·
    [Dispatcher](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotification_system%2Fdispatcher.yaml) ·
    [Mobile relay](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fnotification_system%2Fmobile_relay.yaml) ·
+   [Monthly test](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fnotification_system%2Fmonthly_test.yaml) ·
    [Text-to-speech](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fnotification_system%2Ftext_to_speech.yaml).
 2. Créer deux aides : un **assistant Texte** de longueur maximale 255 pour la mémoire anti-doublon, et, si besoin, une **entrée booléenne** pour couper la lecture vocale.
 3. Étiqueter `tts` les lecteurs multimédias qui doivent parler.
-4. Créer les scripts et l’automatisation, de préférence dans un *package* : l’[exemple complet](../examples/notification_system/package.yaml) contient les aides et les quatre instances. Créer d’abord l’envoi sur un canal et la lecture vocale, puis le répartiteur, qui les désigne, puis le relais, qui désigne le répartiteur.
+4. Créer les scripts et les automatisations, de préférence dans un *package* : l’[exemple complet](../examples/notification_system/package.yaml) contient les aides et les cinq instances. Créer d’abord l’envoi sur un canal et la lecture vocale, puis le répartiteur, qui les désigne, puis le relais et le test mensuel, qui désignent le répartiteur.
 
 L’identifiant du script répartiteur est celui que les automatisations appellent, par exemple `script.notify_dispatch_global`.
 
@@ -70,13 +72,20 @@ data:
 
 **Réparations** (section **Repairs**). Home Assistant n’annonce ses réparations (intégration à reconnecter, fonction retirée, redémarrage requis…) que dans ses paramètres. Avec un titre dans **Title of the repairs message**, chaque nouvelle réparation envoie la liste de celles qui restent à traiter ; le message ouvre la page des réparations et s’efface quand il n’en reste aucune, qu’elles soient résolues ou ignorées. Au démarrage, seules celles qui viennent d’être créées, par exemple par une mise à jour, sont signalées. Une même liste n’est envoyée qu’une fois par jour. Son niveau vient du titre, comme pour les autres notifications.
 
+**Textes.** La section **Texts shown on the phone** du répartiteur traduit les sous-titres affichés sur iPhone et le début du titre quand ntfy a échoué. **Title of a notification that has none** fait de même dans le relais.
+
+**E-mail.** Le titre et le texte sont affichés tels qu’ils sont écrits, même s’ils contiennent `<`, `>` ou `&`. Pour une mise en page, passer du HTML dans `data.html`.
+
+**Test mensuel** (blueprint **Monthly test**). Le premier mercredi du mois à midi par défaut, chaque téléphone, sujet ntfy et adresse e-mail choisi reçoit un message de test. Choisir pour un téléphone son entité (`notify.my_phone`) et non l’action `notify.mobile_app_…` : seule l’entité signale un envoi refusé. Les enceintes et le moteur vocal sont contrôlés sans rien lire à voix haute. Le résultat passe par le répartiteur, ce qui le teste aussi : `info` quand tout fonctionne, `warning` avec la liste des canaux en panne sinon. Un test manqué parce que Home Assistant était arrêté a lieu la semaine suivante.
+
 ## Limites
 
 - Deux appels réellement simultanés du répartiteur peuvent lire la mémoire anti-doublon avant que l’un n’écrive : Home Assistant n’offre pas d’écriture atomique conditionnelle. Le relais, en file d’attente, sérialise le chemin le plus fréquent.
 - Le relais ne voit que les notifications créées après son chargement : Home Assistant ne transmet pas aux automatisations celles déjà présentes. Les notifications persistantes ne survivent pas à un redémarrage, et les intégrations recréent les leurs ensuite.
 - Les modèles de Home Assistant n’ont pas accès au titre traduit d’une réparation : le message donne l’intégration et l’identifiant de la réparation, rendu lisible.
+- Le test mensuel prouve que Home Assistant a remis le message au service d’envoi, pas qu’il s’est affiché : le téléphone peut encore le masquer (notifications coupées, mode concentration). Un téléphone relié en push local est compté comme joint dès que le message lui est confié.
 - La durée de lecture estimée espace les annonces critiques. Le volume permanent des enceintes reste inchangé.
 
 ## Tests
 
-`tests/test_notification_system.py` crée les trois scripts et l’automatisation à partir des blueprints publiés, sur Home Assistant (version testée et version minimale, voir le [README](../README.md#développement)), avec les vraies aides, notifications persistantes, étiquettes et registres. Seuls les services sortants (application mobile, ntfy, SMTP, synthèse vocale, volume, scènes, journal de bord) sont simulés, et peuvent être mis en échec. Sont vérifiés : chaque niveau, la nuit, la famille, la percée du silence, l’e-mail et ses pièces jointes, la bascule ntfy et l’attente de ntfy au démarrage, le sujet ntfy critique, l’échec ou le silence de l’e-mail sans retard pour l’appelant, un niveau inconnu, l’anti-doublon et l’escalade de niveau, une mémoire corrompue, les identifiants, la lecture vocale (présence, nuit, silence, enceintes manquantes, volume de l’annonce), et le relais (niveaux, connexion refusée, effacement 1:1 et sur un groupe, absence de boucle, préfixes, démarrage, réparations nouvelles, en rafale, résolues, ignorées ou créées au démarrage).
+`tests/test_notification_system.py` crée les trois scripts et les deux automatisations à partir des blueprints publiés, sur Home Assistant (version testée et version minimale, voir le [README](../README.md#développement)), avec les vraies aides, notifications persistantes, étiquettes et registres. Seuls les services sortants (application mobile, ntfy, SMTP, synthèse vocale, volume, scènes, journal de bord) sont simulés, et peuvent être mis en échec. Sont vérifiés : chaque niveau, la nuit, la famille, la percée du silence, l’e-mail et ses pièces jointes, la bascule ntfy et l’attente de ntfy au démarrage, le sujet ntfy critique, l’échec ou le silence de l’e-mail sans retard pour l’appelant, un niveau inconnu, l’anti-doublon et l’escalade de niveau, une mémoire corrompue, les identifiants, la lecture vocale (présence, nuit, silence, enceintes manquantes, volume de l’annonce), et le relais (niveaux, connexion refusée, effacement 1:1 et sur un groupe, absence de boucle, préfixes, démarrage, réparations nouvelles, en rafale, résolues, ignorées ou créées au démarrage), les textes traduits, un e-mail contenant des caractères spéciaux, ntfy sans lien, et le test mensuel (tout fonctionne, canal refusé, entité absente ou indisponible, enceinte éteinte, calendrier et rattrapage).

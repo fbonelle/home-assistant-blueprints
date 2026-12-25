@@ -2,6 +2,13 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Notification system 2026.12.3.4 — 2026-12-25
+
+- New **Monthly test** blueprint: once a month, a test message goes to each phone, ntfy topic and e-mail address chosen, the speakers are checked, and the result names what no longer works.
+- Dispatcher and relay: the texts shown on the phones (iPhone subtitles, title of a fallback message, title of a notification that has none) can be translated in the settings.
+- E-mail: a title or a text containing `<`, `>` or `&` is shown as written instead of breaking the layout.
+- ntfy: a message sent without a link or an icon is no longer refused.
+
 ## Notification system 2026.12.3.3 — 2026-12-25
 
 - Relay: the new repairs of Home Assistant (integration to sign in to again, removed feature, restart required…) can be sent to the phone, in a single message that lists what is left to do and is cleared once everything is handled. New **Title of the repairs message** setting, empty by default.
