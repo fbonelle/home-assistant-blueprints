@@ -2,6 +2,14 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Lighting 2026.12.3.1 — Battery watch 2026.12.3.2 — UPS watch 2026.12.3.2 — 2026-12-25
+
+- Éclairage : une lampe ou un groupe ZHA éteint au niveau 1 se rallume au niveau 2. En Zigbee, le niveau 1 éteint de nombreuses lampes.
+- Éclairage : *Cooler white* et *Warmer white*, à l’appui comme au maintien, avancent pas à pas sur une lampe couleur sans blanc réglable. Le blanc affiché est déduit de sa couleur ; jusqu’ici, la même commande était répétée.
+- Battery watch : un appareil qui a un niveau de pile et une alerte « pile faible » compte pour une seule ligne et une seule alerte. Les éléments en double déjà dans la liste sont réunis.
+- Battery watch : avec une aide Texte facultative (**Text helper that keeps the start of the silences**), un redémarrage de Home Assistant ne remet plus à zéro le délai des appareils muets.
+- Battery watch et UPS watch : l’option de journal écrit réellement dans le journal, sans configuration de l’intégration logger.
+
 ## UPS watch 2026.12.3.1 — 2026-12-25
 
 - **Nouveau réglage obligatoire** : une aide Texte par onduleur (**Text helper that keeps the state of the UPS**), longueur maximale 255. Elle retient l’état du secteur et ce qui a déjà été signalé.

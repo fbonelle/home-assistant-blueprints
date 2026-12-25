@@ -9,6 +9,7 @@ the templates, so that minutes of UPS life run in milliseconds. A restart of Hom
 second instance that receives only what the first one keeps on disk: the content of the helper.
 """
 import asyncio
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,7 +54,9 @@ class UpsEnv:
         assert await async_load_base_functionality(self.hass)
         self._clock(start)
         assert await async_setup_component(self.hass, 'persistent_notification', {})
+        # logger and system_log are always loaded by Home Assistant; no logger configuration.
         assert await async_setup_component(self.hass, 'system_log', {})
+        assert await async_setup_component(self.hass, 'logger', {})
         self.memory_entity = MEMORY[example]
         helpers = {e.split('.')[1]: {'min': 0, 'max': memory_max} for e in MEMORY.values()}
         if memory:
@@ -751,7 +754,8 @@ async def test_name_comes_from_the_device_when_empty(tmp_path):
 async def test_logging(tmp_path, caplog):
     env = await make(tmp_path, overrides={'logging': True})
     try:
-        caplog.set_level('INFO', logger='ups_watch')
+        # INFO is hidden by default: the automation sets the level of its own logger.
+        logging.getLogger('ups_watch').setLevel(logging.WARNING)
         await env.event('LOWBATT')
         assert any('low_battery (critical)' in r.message and r.name == 'ups_watch' for r in caplog.records)
     finally:

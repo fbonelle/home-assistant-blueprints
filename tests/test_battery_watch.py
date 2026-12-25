@@ -6,11 +6,13 @@ real Local To-do list stored in the temporary configuration directory. Only the 
 a recording service; nothing contacts a device or a provider.
 """
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 import pytest_asyncio
 
 from homeassistant import core, loader
@@ -60,7 +62,11 @@ class BatteryEnv:
         await self.hass.async_block_till_done()
         assert self.hass.states.get(MEMORY) is not None
         assert await async_setup_component(self.hass, 'persistent_notification', {})
+        # logger and system_log are always loaded by Home Assistant; no logger configuration.
         assert await async_setup_component(self.hass, 'system_log', {})
+        assert await async_setup_component(self.hass, 'logger', {})
+        assert await async_setup_component(self.hass, 'input_text', {'input_text': {
+            'battery_silences': {'min': 0, 'max': 255}, 'short': {'min': 0, 'max': 100}}})
         self.sent = []
 
         async def record(call):
@@ -130,6 +136,16 @@ class BatteryEnv:
                   'sensor.emma_phone_battery', 'sensor.watch_battery', 'sensor.ups_battery']:
             self.battery(e, 80)
         self.battery('binary_sensor.leak_battery_low', 'off')
+
+    def twin(self, sensor='sensor.remote_battery', entity_id='binary_sensor.remote_battery_low'):
+        """Add the « low battery » alert of a device that already has a level sensor."""
+        entities = er.async_get(self.hass)
+        level = entities.async_get(sensor)
+        entities.async_get_or_create('binary_sensor', 'zha', entity_id, device_id=level.device_id,
+                                     suggested_object_id=entity_id.split('.')[1],
+                                     config_entry=self.hass.config_entries.async_get_entry('entry_zha'))
+        self.battery(entity_id, 'off')
+        return entity_id
 
     def battery(self, entity_id, value, age=0):
         name = entity_id.split('.', 1)[1].replace('_', ' ').capitalize()
@@ -333,6 +349,150 @@ async def test_configuration_alert_is_separate_and_cleared_once_solved(env):
     await env.drain()
     await env.run(advance=0)
     assert env.notice(configuration=True) is None and env.notice()
+
+
+async def test_device_with_a_level_and_an_alert_is_one_line(env):
+    alert = env.twin()
+    await env.run()
+    env.battery('sensor.remote_battery', 10)
+    env.battery(alert, 'on')
+    await env.run()
+    assert [m['title'] for m in env.sent] == ['🔋 Battery to replace (1)']
+    assert env.sent[0]['message'] == '• Remote battery — 10 %'
+    assert [i['summary'] for i in await env.items()] == ['Remote battery — 10 %']
+    # New battery: the level comes back at once, the alert of the device a little later.
+    env.battery('sensor.remote_battery', 100)
+    await env.run()
+    assert [i['summary'] for i in await env.items()] == ['Remote battery low — low battery alert']
+    env.battery(alert, 'off')
+    await env.run()
+    assert await env.items() == [] and env.notice() is None and len(env.sent) == 1
+
+
+async def test_second_signal_of_a_listed_device_is_not_a_new_alert(env):
+    """The alert of the device first, then its level, with the item checked in between."""
+    alert = env.twin()
+    await env.run()
+    env.battery('sensor.remote_battery', 24)
+    env.battery(alert, 'on')
+    await env.run()
+    assert env.sent[0]['message'] == '• Remote battery low — low battery alert'
+    [item] = await env.items()
+    await env.todo('update_item', item=item['uid'], status='completed')
+    env.battery('sensor.remote_battery', 15)
+    await env.run()
+    [item] = await env.items()
+    assert item['summary'] == 'Remote battery — 15 %' and item['status'] == 'completed'
+    env.battery(alert, 'unavailable')
+    env.battery('sensor.remote_battery', 'unavailable')
+    await env.run()
+    assert len(await env.items()) == 1 and len(env.sent) == 1
+
+
+async def test_duplicate_items_of_a_device_are_merged(env):
+    """List written by an earlier version: one item for the level and one for the alert."""
+    alert = env.twin()
+    env.battery('sensor.remote_battery', 10)
+    env.battery(alert, 'on')
+    for entity in ['sensor.remote_battery', alert]:
+        await env.todo('add_item', item=entity, description=f'battery_watch:{entity}')
+    await env.run()
+    assert [i['summary'] for i in await env.items()] == ['Remote battery — 10 %'] and env.sent == []
+
+
+async def test_device_with_two_batteries_and_one_alert_keeps_both_lines(env):
+    alert = env.twin()
+    entities = er.async_get(env.hass)
+    entities.async_get_or_create('sensor', 'zha', 'sensor.remote_second_battery', suggested_object_id='remote_second_battery',
+                                 device_id=entities.async_get('sensor.remote_battery').device_id,
+                                 config_entry=env.hass.config_entries.async_get_entry('entry_zha'))
+    env.battery('sensor.remote_second_battery', 80)
+    env.battery(alert, 'on')
+    await env.run()
+    assert len(await env.items()) == 1
+    env.battery('sensor.remote_battery', 10)
+    env.battery('sensor.remote_second_battery', 12)
+    for _ in range(2):
+        await env.run()
+        assert sorted(i['summary'] for i in await env.items()) == ['Remote battery — 10 %', 'Remote second battery — 12 %']
+    assert len(env.sent) == 2
+
+
+async def test_log_is_visible_without_any_configuration(tmp_path):
+    env = await make(tmp_path, overrides={'logging': True})
+    try:
+        logger = logging.getLogger('battery_watch')
+        logger.setLevel(logging.WARNING)
+        env.battery('sensor.remote_battery', 10)
+        await env.run()
+        assert logger.isEnabledFor(logging.INFO)
+    finally:
+        await env.close()
+
+
+async def silent_with_a_restart(env):
+    """Silent for 5 h, restart (new last change), then silent for 2 h more; 6 h needed."""
+    env.battery('sensor.smoke_battery', 'unavailable', age=5 * 3600)
+    await env.run(advance=0)
+    env.battery('sensor.smoke_battery', 'unknown')
+    await env.run(advance=60)
+    env.battery('sensor.smoke_battery', 'unavailable')
+    await env.run(advance=7200)
+
+
+async def test_restart_does_not_reset_the_delay_of_a_silent_device(tmp_path):
+    env = await make(tmp_path)
+    try:
+        await silent_with_a_restart(env)
+        assert [m['message'] for m in env.sent] == ['• Smoke battery — silent for 7 h']
+        # Back, then silent again: the delay starts again.
+        env.battery('sensor.smoke_battery', 80)
+        await env.run()
+        assert env.hass.states.get('input_text.battery_silences').state == 'bs1:'
+        env.battery('sensor.smoke_battery', 'unavailable')
+        await env.run(advance=3 * 3600)
+        assert len(env.sent) == 1
+    finally:
+        await env.close()
+
+
+async def test_without_the_helper_a_restart_resets_the_delay(tmp_path):
+    env = await make(tmp_path, overrides={'silence_memory': ''})
+    try:
+        await silent_with_a_restart(env)
+        assert env.sent == [] and env.notice(configuration=True) is None
+    finally:
+        await env.close()
+
+
+async def test_silences_that_do_not_fit_keep_the_oldest(tmp_path):
+    env = await make(tmp_path)
+    try:
+        entities = er.async_get(env.hass)
+        for i in range(40):
+            entities.async_get_or_create('sensor', 'zha', f'sensor.mass_{i}', suggested_object_id=f'mass_{i}',
+                                         config_entry=env.hass.config_entries.async_get_entry('entry_zha'))
+            env.battery(f'sensor.mass_{i}', 'unavailable', age=60 * (100 - i))
+        await env.run(advance=0)
+        text = env.hass.states.get('input_text.battery_silences').state
+        assert 200 < len(text) <= 255
+        starts = [int(item.split(':')[1]) for item in text[4:].split('|')]
+        assert starts == sorted(starts) and starts[0] == int(env.now.timestamp() - 6000) // 60
+    finally:
+        await env.close()
+
+
+@pytest.mark.parametrize(('helper', 'text'), [
+    ('input_text.short', '255'), ('input_text.missing', 'silences'), ('used', 'already used')])
+async def test_unusable_silence_helper_is_reported(tmp_path, helper, text):
+    env = await make(tmp_path, overrides={'silence_memory': helper if helper != 'used' else 'input_text.battery_silences'})
+    try:
+        if helper == 'used':
+            env.hass.states.async_set('input_text.battery_silences', 'lr1:{}', {'max': 255, 'min': 0})
+        await env.run()
+        assert text in env.notice(configuration=True)['message']
+    finally:
+        await env.close()
 
 
 async def test_binary_low_battery_alert(env):

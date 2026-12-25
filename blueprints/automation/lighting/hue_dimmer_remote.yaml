@@ -6,7 +6,7 @@
 # restart a running hold. The actions form the shared engine, identical for every
 # remote; its detailed comments are in src/lighting/engine.yaml.
 blueprint:
-  name: Philips Hue Dimmer remote (RWL022) — ZHA — 2026.12.3.0
+  name: Philips Hue Dimmer remote (RWL022) — ZHA — 2026.12.3.1
   description: 'Four buttons (On/Off, Up, Down, Hue). For every short press or hold, choose the action from the
     shared list or a custom action. Actions and settings shared by every remote of the family; continuous changes
     are bounded. Optional memory helper. Menu → Run actions shows a diagnostic without commanding the lamp. Guide:
@@ -1298,8 +1298,8 @@ actions:
          and 'off' in (state_attr(lamp, 'effect_list') or []) else {} }}
     color_fade: '{{ {''transition'': color_transition} if color_transition > 0 else {} }}'
     zha_lamp: '{{ state_attr(lamp, ''off_with_transition'') is not none }}'
-    saved_level: '{% set saved = state_attr(lamp, ''off_brightness'') %} {{ saved | int if not lamp_on and zha_lamp
-      and saved is number and 0 < saved <= 255 else 0 }}'
+    saved_level: '{% set saved = state_attr(lamp, ''off_brightness'') %} {{ [saved | int, 2] | max if not lamp_on
+      and zha_lamp and saved is number and 0 < saved <= 255 else 0 }}'
     wake_level: '{{ {''brightness'': saved_level} if saved_level > 0 else {} }}'
     plain_wake: |-
       {{ not lamp_on and zha_lamp and saved_level == 0
@@ -1428,7 +1428,15 @@ actions:
       - variables:
           now_on: '{{ is_state(lamp, ''on'') }}'
           now_brightness: '{{ state_attr(lamp, ''brightness'') | int(0) if is_state(lamp, ''on'') else 0 }}'
-          now_kelvin: '{{ state_attr(lamp, ''color_temp_kelvin'') | int(0) if is_state(lamp, ''on'') else 0 }}'
+          now_kelvin: |-
+            {% set shown = state_attr(lamp, 'hs_color') %} {% if not is_state(lamp, 'on') %}0 {% elif has_kelvin or shown is none %}{{ state_attr(lamp, 'color_temp_kelvin') | int(0) }} {% else %}
+              {% set blue = 255 * (1 - shown[1] / 100) %}
+              {% set hundreds = 10 + 2.718281828 ** ((blue + 305.0447927307) / 138.5177312231) %}
+              {% set green = 99.4708025861 * (hundreds | log) - 161.1195681661 %}
+              {% set hue = 60 * (green - blue) / ([255 - blue, 1] | max) %}
+              {{ [(hundreds * 10) | round(0) | int * 10, kelvin_max] | min
+                 if shown[1] < 3 or (shown[0] - hue) | abs <= 10 else 0 }}
+            {% endif %}
           index: |-
             {% set direction = 1 if operation == 'next_preset' else -1 %} {{ ((cursor + direction * repeat.index) if cursor >= 0 else ((repeat.index - 1) * direction))
                % ([presets | count, 1] | max) }}
@@ -1443,9 +1451,14 @@ actions:
               {{ {'brightness_pct': target | round(1)}
                  if now_on and (target * 2.55) | round(0) | int < now_brightness else {} }}
             {% elif operation in ['cooler', 'warmer'] %}
+              {#- A deduced temperature is not exact: steps of at least 100 K always move forward,
+                  and the end of the range is reached within 60 K. -#}
+              {% set step = kelvin_step if has_kelvin else [kelvin_step, 100] | max %}
+              {% set margin = 0 if has_kelvin else 60 %}
               {% set base = now_kelvin if now_kelvin > 0 else reference_kelvin %}
-              {% set target = ([kelvin_min, base + (kelvin_step if operation == 'cooler' else -kelvin_step), kelvin_max] | sort)[1] %}
-              {{ dict(stop_effect, color_temp_kelvin=target) if not now_on or target != now_kelvin else {} }}
+              {% set target = ([kelvin_min, base + (step if operation == 'cooler' else -step), kelvin_max] | sort)[1] %}
+              {{ dict(stop_effect, color_temp_kelvin=target)
+                 if not now_on or now_kelvin == 0 or (target - now_kelvin) | abs > margin else {} }}
             {% elif operation in ['next_preset', 'previous_preset'] and presets | count > 0 %}
               {{ dict(stop_effect, **catalog[presets[index]].data) }}
             {% else %}{{ {} }}{% endif %}

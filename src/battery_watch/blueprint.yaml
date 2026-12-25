@@ -53,6 +53,17 @@ blueprint:
           default: 6
           selector:
             number: {min: 0, max: 168, step: 1, unit_of_measurement: h, mode: box}
+        silence_memory:
+          name: Text helper that keeps the start of the silences (optional)
+          description: >-
+            Home Assistant forgets since when a device has been unavailable at every restart. With a
+            Text helper used by this automation only (minimum length 0, maximum 255), the delay above
+            goes on after a restart. Leave empty to start it again.
+          default: ''
+          selector:
+            entity:
+              filter:
+              - domain: input_text
         include_binary:
           name: Include the devices' « low battery » alerts
           description: Binary sensors of the battery class, reported when they turn « on ».
@@ -199,6 +210,7 @@ triggers:
   id: list
 variables:
   memory_entity: !input memory
+  silence_entity: !input silence_memory
   threshold: !input threshold
   recovery_margin: !input recovery_margin
   unavailable_hours: !input unavailable_hours
@@ -250,6 +262,13 @@ actions:
     listed: '{{ memory_items[memory_entity]["items"] | default([], true) }}'
 - variables:
     scan: '@template:scan'
+# Start of the silences, kept across a restart. Written only when it changes.
+- if: '{{ silence_entity | length > 0 and scan.silences != states(silence_entity) }}'
+  then:
+  - action: input_text.set_value
+    target: {entity_id: '{{ silence_entity }}'}
+    data:
+      value: '{{ scan.silences }}'
 - if: '{{ scan.removals | count > 0 }}'
   then:
   - action: todo.remove_item
@@ -280,6 +299,12 @@ actions:
     new_text: '@template:message'
 - if: '{{ logging and battery_new | count > 0 }}'
   then:
+  # The INFO level is hidden by default: the automation sets the level of its own logger, with no
+  # configuration.
+  - action: logger.set_level
+    continue_on_error: true
+    data:
+      battery_watch: info
   - action: system_log.write
     data:
       logger: battery_watch

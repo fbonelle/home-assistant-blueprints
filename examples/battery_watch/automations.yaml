@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Fictional identifiers. Replace the to-do list and the notification actions before enabling.
 # Create the list with the Local To-do integration; it cannot be declared in YAML.
+# The Text helper is optional: remove its line to do without it.
 - id: battery_watch_house
   alias: Battery watch — house
   use_blueprint:
@@ -10,6 +11,7 @@
       threshold: 20
       recovery_margin: 5
       unavailable_hours: 6
+      silence_memory: input_text.battery_silences
       summary_time: '09:00:00'
       summary_weekdays: [mon, tue, wed, thu, fri, sat, sun]
       excluded_integrations: [mobile_app, icloud, icloud3, nut]

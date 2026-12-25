@@ -2,7 +2,7 @@
 
 **Français** · [English](battery_watch.en.md) · [Accueil](../README.md)
 
-Version **2026.12.3.1**. Un blueprint autonome qui signale tout de suite chaque pile ou batterie à remplacer, puis envoie un récapitulatif à l’heure choisie. Aucun fichier commun ni composant personnalisé n’est nécessaire. Le formulaire et les messages du blueprint sont en anglais ; ce guide cite ses libellés tels qu’ils apparaissent.
+Version **2026.12.3.2**. Un blueprint autonome qui signale tout de suite chaque pile ou batterie à remplacer, puis envoie un récapitulatif à l’heure choisie. Aucun fichier commun ni composant personnalisé n’est nécessaire. Le formulaire et les messages du blueprint sont en anglais ; ce guide cite ses libellés tels qu’ils apparaissent.
 
 ## Installation
 
@@ -24,7 +24,11 @@ L’[exemple d’automatisation](../examples/battery_watch/automations.yaml) uti
 
 Une pile vide rend souvent l’appareil muet au lieu d’annoncer un niveau bas : c’est pourquoi l’indisponibilité prolongée est signalée. Le délai écarte les coupures passagères d’une passerelle ou d’un service cloud, qui rendent tous ses appareils indisponibles en même temps. L’état « inconnu », transitoire au démarrage, est ignoré. Régler ce délai (**Delay before reporting a silent device**) à 0 désactive cette règle.
 
+Home Assistant oublie à chaque redémarrage depuis quand un appareil est indisponible. Avec une aide **Texte** réservée à cette automatisation (longueur minimale 0, maximale 255), à choisir dans **Text helper that keeps the start of the silences**, le délai continue après un redémarrage. Sans cette aide, il repart de zéro. Elle retient au moins 16 appareils muets à la fois, les plus anciens d’abord.
+
 Seules les entités de classe **batterie** sont examinées : capteurs (`sensor`) et, si l’option est active, capteurs binaires (`binary_sensor`), option **Include the devices' « low battery » alerts**.
+
+Un appareil a souvent deux signaux pour une seule pile : un niveau et une alerte « pile faible ». Il compte alors pour une seule ligne et une seule alerte. La ligne montre le niveau quand il est bas, et reste dans la liste jusqu’à ce que les deux signaux soient revenus à la normale.
 
 ## Appareils exclus par défaut
 
@@ -85,7 +89,7 @@ alert_actions:
 
 ## Configuration incorrecte
 
-Une liste de tâches absente, indisponible ou qui ne permet pas d’ajouter, modifier, supprimer et décrire ses éléments, ou un réglage hors limites, bloque l’automatisation sans modifier la liste. Le problème est affiché dans une notification persistante et écrit dans le journal `battery_watch`.
+Une liste de tâches absente, indisponible ou qui ne permet pas d’ajouter, modifier, supprimer et décrire ses éléments, une aide Texte absente, trop courte ou déjà utilisée ailleurs, ou un réglage hors limites, bloque l’automatisation sans modifier la liste. Le problème est affiché dans une notification persistante et écrit dans le journal `battery_watch`.
 
 ## Limites
 

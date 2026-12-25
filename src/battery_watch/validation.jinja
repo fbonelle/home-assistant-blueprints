@@ -17,4 +17,14 @@
     {%- set ns.errors = ns.errors + ['A list of exclusions or days is not a list.'] -%}
   {%- endif -%}
 {%- endfor -%}
+{%- if silence_entity | length > 0 -%}
+  {%- set raw = states(silence_entity) | string -%}
+  {%- if not silence_entity.startswith('input_text.') or states[silence_entity] is none or raw == 'unavailable' -%}
+    {%- set ns.errors = ns.errors + ['The Text helper that keeps the start of the silences does not exist.'] -%}
+  {%- elif state_attr(silence_entity, 'max') | int(0) < 255 -%}
+    {%- set ns.errors = ns.errors + ['The Text helper is too short: set its maximum length to 255.'] -%}
+  {%- elif raw not in ['', 'unknown'] and not raw.startswith('bs1:') -%}
+    {%- set ns.errors = ns.errors + ['The Text helper is already used by something else: choose another one, or empty it.'] -%}
+  {%- endif -%}
+{%- endif -%}
 {{ ns.errors | unique | list }}

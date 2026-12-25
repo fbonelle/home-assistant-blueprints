@@ -495,6 +495,65 @@ async def test_white_lamp_temperature_is_bounded_in_kelvin(env):
     assert env.pct('white') == 100
 
 
+def white_xy(kelvin):
+    """Color shown by a lamp without an adjustable white for this temperature."""
+    return color_util.color_hs_to_xy(*color_util.color_temperature_to_hs(kelvin))
+
+
+@pytest.mark.parametrize('step', [100, 250, 500])
+@pytest.mark.parametrize(('action', 'start', 'end'), [('cooler', 2000, 6500), ('warmer', 6500, 2000)])
+async def test_white_changes_step_by_step_on_a_color_lamp(env, action, start, end, step):
+    """A lamp without an adjustable white shows whites as colors and reports no temperature."""
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.xy',
+                         right_press_action=action, kelvin_step=step)
+    await env.hass.services.async_call('light', 'turn_on', {'entity_id': 'light.xy', 'color_temp_kelvin': start},
+                                       blocking=True)
+    assert env.state('xy').attributes.get('color_temp_kelvin') is None
+    env.lamps['xy'].calls.clear()
+    steps = 4500 // step
+    for _ in range(steps + 3):
+        await env.press('press', args=[256, 13, 0], settle=None)
+    shown = [call[1]['xy_color'][0] for call in env.lamps['xy'].calls]
+    # Always forward, up to the end of the range and no further. The temperature is deduced from
+    # the color: one step more or less than with an adjustable white.
+    assert shown == sorted(shown, reverse=action == 'cooler') and len(set(shown)) == len(shown)
+    assert steps - 1 <= len(shown) <= steps + 1
+    assert env.lamps['xy'].calls[-1][1]['xy_color'] == pytest.approx(white_xy(end), abs=2e-3)
+    first = start + (step if action == 'cooler' else -step)
+    assert env.lamps['xy'].calls[0][1]['xy_color'] == pytest.approx(white_xy(first), abs=4e-3)
+
+
+async def test_white_change_from_a_real_color_starts_at_the_reference_white(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.xy',
+                         right_press_action='cooler', kelvin_step=500, reference_kelvin=2500)
+    for rgb in [[255, 0, 0], [0, 0, 255], [0, 255, 0], [255, 0, 255]]:
+        await env.hass.services.async_call('light', 'turn_on', {'entity_id': 'light.xy', 'rgb_color': rgb}, blocking=True)
+        await env.press('press', args=[256, 13, 0], settle=None)
+        assert env.lamps['xy'].calls[-1][1]['xy_color'] == pytest.approx(white_xy(3000), abs=1e-3), rgb
+
+
+async def test_white_change_from_a_neutral_white(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.xy',
+                         left_press_action='warmer', right_press_action='cooler', kelvin_step=500)
+    await env.hass.services.async_call('light', 'turn_on', {'entity_id': 'light.xy', 'rgb_color': [255, 255, 255]},
+                                       blocking=True)
+    calls = len(env.lamps['xy'].calls)
+    await env.press('press', args=[256, 13, 0], settle=None)
+    assert len(env.lamps['xy'].calls) == calls, 'Already the coldest white'
+    await env.press('press', args=[257, 13, 0], settle=None)
+    assert env.lamps['xy'].calls[-1][1]['xy_color'] == pytest.approx(white_xy(6000), abs=1e-3)
+
+
+async def test_held_white_change_stops_at_the_limit_of_a_color_lamp(env):
+    await env.automation('ikea_5_button_remote.yaml', remote=REMOTE, light='light.xy',
+                         right_hold_action='cooler_hold', kelvin_step=1000, preset_hold_interval=0.2, hold_limit=5)
+    await env.press('hold', args=[3328, 0], params={'param1': 3328, 'param2': 0}, settle=2)
+    calls = len(env.lamps['xy'].calls)
+    assert 3 <= calls <= 6
+    await asyncio.sleep(.6)
+    assert len(env.lamps['xy'].calls) == calls
+
+
 # ---------------------------------------------------------------- settings and actions without a default use
 
 async def test_level_action_turns_on_at_the_on_level_with_the_fade(env):
@@ -1091,6 +1150,17 @@ async def test_zha_group_without_saved_level_is_switched_on_without_fade(env):
     # The On command lets each bulb resume its own level.
     assert env.lamps['zgroup'].calls == [('on', {})]
     assert env.state('zgroup').attributes['brightness'] == 64
+
+
+async def test_lowest_saved_level_switches_the_lamp_on(env):
+    """In Zigbee, a move to level 1 with On/Off means « off » for many lamps."""
+    await env.automation('ikea_on_off_switch.yaml', remote=REMOTE, light='light.zgroup')
+    await env.hass.services.async_call('light', 'turn_on', {'entity_id': 'light.zgroup', 'brightness': 1}, blocking=True)
+    await plain_off(env, 'zgroup')
+    assert env.state('zgroup').attributes['off_brightness'] == 1
+    env.lamps['zgroup'].calls.clear()
+    await env.press('on', settle=.5)
+    assert [call[1].get('brightness') for call in env.lamps['zgroup'].calls if call[0] == 'on'] == [2]
 
 
 async def test_turn_on_action_uses_the_saved_level_of_a_zha_group(env):

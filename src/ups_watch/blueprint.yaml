@@ -303,6 +303,14 @@ actions:
       data:
         value: 'up1:{{ dict(memory_raw[4:] | from_json, e=1) | to_json }}'
   - stop: Invalid configuration.
+# The INFO level is hidden by default: the automation sets the level of its own logger, with no
+# configuration.
+- if: '{{ logging }}'
+  then:
+  - action: logger.set_level
+    continue_on_error: true
+    data:
+      ups_watch: info
 # The settings are valid: no effect when no alert is displayed.
 - action: persistent_notification.dismiss
   data: {notification_id: '{{ notification_id }}'}

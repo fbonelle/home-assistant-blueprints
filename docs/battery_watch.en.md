@@ -2,7 +2,7 @@
 
 [Français](battery_watch.md) · **English** · [Home](../README.en.md)
 
-Version **2026.12.3.1**. A standalone blueprint that reports each battery to replace as soon as it is detected, then sends a summary at the time you choose. No shared file or custom component is required.
+Version **2026.12.3.2**. A standalone blueprint that reports each battery to replace as soon as it is detected, then sends a summary at the time you choose. No shared file or custom component is required.
 
 ## Installation
 
@@ -24,7 +24,11 @@ The [automation example](../examples/battery_watch/automations.yaml) only uses f
 
 An empty battery often makes the device silent instead of reporting a low level, which is why a long unavailability is reported. The delay ignores short outages of a gateway or cloud service, which make all its devices unavailable at the same time. The `unknown` state, transient at startup, is ignored. Setting the delay to 0 disables this rule.
 
+Home Assistant forgets at every restart since when a device has been unavailable. With a **Text** helper used by this automation only (minimum length 0, maximum 255), selected in **Text helper that keeps the start of the silences**, the delay goes on after a restart. Without it, the delay starts again. It keeps at least 16 silent devices at a time, the oldest first.
+
 Only entities of the **battery** device class are examined: sensors (`sensor`) and, when the option is enabled, binary sensors (`binary_sensor`).
+
+A device often has two signals for one battery: a level and a « low battery » alert. It then counts as one line and one alert. The line shows the level when it is low, and stays in the list until both signals are back to normal.
 
 ## Devices excluded by default
 
@@ -85,7 +89,7 @@ alert_actions:
 
 ## Invalid configuration
 
-A missing or unavailable to-do list, a list that cannot add, update, remove and describe items, or an out-of-range setting stops the automation without changing the list. The problem is shown in a persistent notification and written to the `battery_watch` log.
+A missing or unavailable to-do list, a list that cannot add, update, remove and describe items, a Text helper that is missing, too short or already used elsewhere, or an out-of-range setting stops the automation without changing the list. The problem is shown in a persistent notification and written to the `battery_watch` log.
 
 ## Limits
 

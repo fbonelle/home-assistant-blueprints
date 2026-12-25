@@ -2,6 +2,14 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Lighting 2026.12.3.1 — Battery watch 2026.12.3.2 — UPS watch 2026.12.3.2 — 2026-12-25
+
+- Lighting: a ZHA lamp or group switched off at level 1 comes back at level 2. In Zigbee, level 1 switches many lamps off.
+- Lighting: *Cooler white* and *Warmer white*, pressed or held, move step by step on a color lamp without an adjustable white. The white on display is deduced from its color; until now, the same command was repeated.
+- Battery watch: a device with a battery level and a « low battery » alert counts as one line and one alert. Duplicate items already in the list are merged.
+- Battery watch: with an optional Text helper (**Text helper that keeps the start of the silences**), a restart of Home Assistant no longer resets the delay of silent devices.
+- Battery watch and UPS watch: the log option really writes to the log, with no configuration of the logger integration.
+
 ## UPS watch 2026.12.3.1 — 2026-12-25
 
 - **New required setting**: one Text helper per UPS (**Text helper that keeps the state of the UPS**), maximum length 255. It remembers the power state and what has already been reported.
