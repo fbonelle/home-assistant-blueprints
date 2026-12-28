@@ -2,6 +2,15 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Home Assistant 2026.12.4 — 28 décembre 2026
+
+- Tous les tests réussissent avec Home Assistant 2026.12.4 : nouvelles versions des blueprints.
+- Battery watch : 2026.12.4.0 (précédemment 2026.12.3.2).
+- Integration watchdog : 2026.12.4.0 (précédemment 2026.12.3.0).
+- Lighting remotes and automatic switch-off : 2026.12.4.0 (précédemment 2026.12.3.1).
+- Notification system : 2026.12.4.0 (précédemment 2026.12.3.4).
+- UPS watch : 2026.12.4.0 (précédemment 2026.12.3.2).
+
 ## Notification system 2026.12.3.4 — 2026-12-25
 
 - Nouveau blueprint **Monthly test** : une fois par mois, un message de test part sur chaque téléphone, sujet ntfy et adresse e-mail choisi, les enceintes sont contrôlées, et le résultat nomme ce qui ne fonctionne plus.
