@@ -49,7 +49,6 @@ blueprint:
           filter:
           - domain: timer
 mode: restart
-max_exceeded: silent
 triggers:
 - trigger: state
   entity_id: !input entities

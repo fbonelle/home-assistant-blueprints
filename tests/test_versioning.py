@@ -211,6 +211,40 @@ def test_every_published_blueprint_requires_the_minimum_release():
         assert load_yaml(str(path))['blueprint']['homeassistant']['min_version'] == versioning.minimum_ha(), path
 
 
+def useless_settings(node):
+    """Settings that Home Assistant accepts and never reads, at any depth of a blueprint."""
+    found = []
+    if isinstance(node, dict):
+        # A run is only counted in the queued and parallel modes.
+        if 'max' in node and node.get('mode', 'single') in ('single', 'restart') and 'triggers' in node:
+            found.append('max')
+        # The restart mode never refuses a run: there is nothing to log.
+        if 'max_exceeded' in node and node.get('mode') == 'restart':
+            found.append('max_exceeded')
+        # Without a timeout, a wait never expires.
+        if 'continue_on_timeout' in node and 'timeout' not in node:
+            found.append('continue_on_timeout')
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            found += useless_settings(item)
+    return found
+
+
+def test_no_published_blueprint_has_a_setting_that_does_nothing():
+    for path in sorted((ROOT / 'blueprints').rglob('*.yaml')):
+        assert useless_settings(load_yaml(str(path))) == [], path
+
+
+def test_useless_settings_are_found():
+    assert useless_settings({'triggers': [], 'mode': 'restart', 'max_exceeded': 'silent'}) == ['max_exceeded']
+    assert useless_settings({'triggers': [], 'max': 3}) == ['max']
+    assert useless_settings({'actions': [{'wait_template': 'x', 'continue_on_timeout': True}]}) == [
+        'continue_on_timeout']
+    assert useless_settings({'triggers': [], 'mode': 'queued', 'max': 3, 'max_exceeded': 'silent', 'actions': [
+        {'wait_template': 'x', 'timeout': 5, 'continue_on_timeout': True}]}) == []
+
+
 def test_readmes_and_guides_state_the_minimum_release():
     for readme, wording in [('README.md', 'minimum'), ('README.en.md', 'or later')]:
         for family, spec in versioning.FAMILIES.items():

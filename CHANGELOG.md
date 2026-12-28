@@ -2,6 +2,10 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Lighting 2026.12.4.1 — 2026-12-28
+
+- Suppression du réglage interne `max_exceeded`, sans effet avec le mode `restart` et signalé par l’intégration Spook dans les réparations de Home Assistant. Le comportement ne change pas.
+
 ## Home Assistant 2026.12.4 — 28 décembre 2026
 
 - Tous les tests réussissent avec Home Assistant 2026.12.4 : nouvelles versions des blueprints.

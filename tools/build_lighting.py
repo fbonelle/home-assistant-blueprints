@@ -282,7 +282,6 @@ def build_remote(key, model, engine, palette, version):
             'input': inputs,
         },
         'mode': 'restart',
-        'max_exceeded': 'silent',
         'triggers': triggers,
         'variables': variables,
         'conditions': [{'condition': 'template', 'value_template': engine['condition']}],
