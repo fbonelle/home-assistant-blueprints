@@ -8,7 +8,8 @@ permissions:
   contents: read
 concurrency:
   group: validation-${{ github.ref }}
-  cancel-in-progress: true
+  # On main, a validation runs to its end: it creates the release of its commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   native-tests:
     # « tested »: version pinned in requirements-test.txt, the one of the blueprint versions.
@@ -46,3 +47,21 @@ jobs:
           git diff --exit-code -- blueprints examples README.md README.en.md docs
       - name: Run the isolated native tests
         run: python -m pytest -q
+  release:
+    # Tag and GitHub release (tools/release.py), once the tests have passed on both Home
+    # Assistant versions. Nothing is created when no blueprint version changed.
+    name: Release
+    needs: native-tests
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # The previous tag and its changelog.
+      - name: Create the tag and the release of a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py publish

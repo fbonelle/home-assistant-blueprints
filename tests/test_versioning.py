@@ -132,16 +132,35 @@ def test_apply_refuses_an_older_release_or_a_prerelease(copy):
         ha_release.apply(next_release() + 'b0')
 
 
-def test_bump_increments_the_counter_everywhere(copy):
+def test_bump_gives_the_next_shared_number_everywhere(copy):
     lighting_before = versioning.read('lighting')
     version = versioning.read('integration_watchdog')
-    release, counter = version.rsplit('.', 1)
-    assert versioning.bump('integration_watchdog') == f'{release}.{int(counter) + 1}'
+    release, counter = versioning.highest().rsplit('.', 1)
+    new = f'{release}.{int(counter) + 1}'
+    assert versioning.bump('integration_watchdog', 'ups_watch') == new
+    assert versioning.read('integration_watchdog') == versioning.read('ups_watch') == new
     for guide in versioning.FAMILIES['integration_watchdog']['guides']:
         text = (copy / guide).read_text()
-        assert f'{release}.{int(counter) + 1}' in text and version not in text
+        assert new in text and version not in text
     # The other families keep their version, even where they share the same number.
     assert versioning.read('lighting') == lighting_before
+    # The next publication never takes a number already used by another family.
+    assert versioning.bump('lighting') == f'{release}.{int(counter) + 2}'
+
+
+def test_bump_changes_nothing_when_a_family_is_unknown(copy):
+    before = {family: versioning.read(family) for family in versioning.FAMILIES}
+    for families in [(), ('lighting', 'unknown')]:
+        with pytest.raises(AssertionError):
+            versioning.bump(*families)
+    assert {family: versioning.read(family) for family in versioning.FAMILIES} == before
+
+
+def test_highest_version_compares_numbers(copy):
+    release = versioning.tested_ha()
+    versioning.set_version('lighting', f'{release}.9')
+    versioning.set_version('ups_watch', f'{release}.10')
+    assert versioning.highest() == f'{release}.10'
 
 
 def test_check_ignores_prereleases(monkeypatch, tmp_path):

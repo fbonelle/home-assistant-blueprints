@@ -3,10 +3,14 @@
 
 Every family carries the full version of the Home Assistant release it was last validated
 against (the version pinned in requirements-test.txt), followed by a counter of the
-project's own changes made since that validation: 2026.11.2.0, then 2026.11.2.1, … When a
+project's own publications since that validation: 2026.11.2.0, then 2026.11.2.1, … When a
 newer public Home Assistant release passes the whole test suite, every family moves to
 <new version>.0 (tools/ha_release.py, run by the « Follow Home Assistant releases »
 workflow).
+
+The counter is shared by all the families: each publication takes the next number, given
+only to the families it changes. That number is also the tag of the GitHub release
+(tools/release.py), so the version of a blueprint names the release that last changed it.
 
 The version appears in src/<family>/VERSION (read by the generators), in the README tables
 (French and English) and in the guides listed below. This module is the only place that
@@ -14,7 +18,7 @@ knows these locations, so that the generators, the tests and the release script 
 agreement.
 
 Command line:
-    python tools/versioning.py bump <family>   # counter + 1 after a change of the family
+    python tools/versioning.py bump <family>…  # next number, for all the families changed together
     python tools/versioning.py show            # versions and tested Home Assistant release
     python tools/versioning.py min             # tested release minus three calendar months
 """
@@ -151,17 +155,26 @@ def set_version(family, new, root=None):
     return old
 
 
-def bump(family):
-    """Counter + 1, for a change of the family between two Home Assistant releases."""
-    match = VERSION.fullmatch(read(family))
+def highest():
+    """The highest version among the families: the number of the current publication."""
+    return max((read(family) for family in FAMILIES),
+               key=lambda version: tuple(int(part) for part in version.split('.')))
+
+
+def bump(*families):
+    """The next number, for the families changed together between two Home Assistant releases."""
+    unknown = [family for family in families if family not in FAMILIES]
+    assert families and not unknown, f'Unknown families: {unknown}'
+    match = VERSION.fullmatch(highest())
     new = f"{match['ha']}.{int(match['counter']) + 1}"
-    set_version(family, new)
+    for family in families:
+        set_version(family, new)
     return new
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == 'bump':
-        print(bump(sys.argv[2]))
+    if len(sys.argv) >= 3 and sys.argv[1] == 'bump':
+        print(bump(*sys.argv[2:]))
     elif len(sys.argv) == 2 and sys.argv[1] == 'min':
         print(minimum_ha())
     elif len(sys.argv) == 2 and sys.argv[1] == 'show':
