@@ -43,6 +43,10 @@ FAMILIES = {
         'guides': ['docs/battery_watch.md', 'docs/battery_watch.en.md'],
         'readme_link': 'docs/battery_watch',
     },
+    'device_watch': {
+        'guides': ['docs/device_watch.md', 'docs/device_watch.en.md'],
+        'readme_link': 'docs/device_watch',
+    },
     'notification_system': {
         'guides': [],
         'readme_link': 'docs/notification_system',

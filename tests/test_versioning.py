@@ -23,6 +23,7 @@ import versioning  # noqa: E402
 PUBLISHED = {
     'integration_watchdog': ['blueprints/automation/integration_watchdog'],
     'battery_watch': ['blueprints/automation/battery_watch'],
+    'device_watch': ['blueprints/automation/device_watch'],
     'notification_system': ['blueprints/automation/notification_system', 'blueprints/script/notification_system'],
     'lighting': ['blueprints/automation/lighting'],
     'ups_watch': ['blueprints/automation/ups_watch'],
@@ -105,8 +106,8 @@ def test_apply_moves_every_family_to_the_new_release(copy):
     assert en.split('\n## ')[1].startswith(f'Home Assistant {release} — 3 December 2026\n')
     assert f'Lighting remotes and automatic switch-off : {release}.0 (précédemment {before["lighting"]}).' in fr
     # Families are listed in alphabetical order of their names.
-    assert fr.index('- Battery watch :') < fr.index('- Integration watchdog :') < fr.index('- Lighting remotes') \
-        < fr.index('- Notification system :') < fr.index('- UPS watch :')
+    assert fr.index('- Battery watch :') < fr.index('- Device watch :') < fr.index('- Integration watchdog :') \
+        < fr.index('- Lighting remotes') < fr.index('- Notification system :') < fr.index('- UPS watch :')
 
 
 @pytest.mark.parametrize('release', ['2099.1.0', '2099.1.10'])

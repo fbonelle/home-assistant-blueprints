@@ -2,6 +2,12 @@
 
 [Français](CHANGELOG.md) · **English**
 
+## Device watch 2026.12.4.0 — 2026-12-31
+
+- New **Device watch** blueprint: every device that no longer responds is reported once, with its model and its integration, then when it is back.
+- Devices that are switched off every day are excluded by integration (televisions, speakers, phones), and so are services and the clients of routers.
+- A whole integration that falls makes a single line, or none when another automation already watches it.
+
 ## Lighting 2026.12.4.1 — 2026-12-28
 
 - Removed the internal `max_exceeded` setting, which has no effect with the `restart` mode and was reported by the Spook integration in the Home Assistant repairs. The behavior does not change.

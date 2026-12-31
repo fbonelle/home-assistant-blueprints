@@ -9,6 +9,7 @@ A collection of blueprints built with standard Home Assistant features. Each blu
 | Blueprint | Purpose | Version | Requirements |
 |---|---|---|---|
 | [Battery watch](docs/battery_watch.en.md) | Report each battery to replace or silent device as soon as it is detected, then send a summary at a fixed time. | **2026.12.4.0** | Home Assistant 2026.9 or later |
+| [Device watch](docs/device_watch.en.md) | Report once every device that no longer responds, then its return, without those that are switched off every day; a whole integration that falls makes a single line. | **2026.12.4.0** | Home Assistant 2026.9 or later |
 | [Integration watchdog](docs/integration_watchdog.en.md) | Detect a problem using selected entities, try reloading the integration and notify you when intervention is needed. | **2026.12.4.0** | Home Assistant 2026.9 or later |
 | [Lighting remotes and automatic switch-off](docs/lighting.en.md) | One chosen action for each gesture of Aqara, eWeLink, Hue Dimmer, Hue Tap Dial, IKEA BILRESA, IKEA 5-button, IKEA on/off and IKEA STYRBAR remotes; switch-off after an on time. | **2026.12.4.1** | Home Assistant 2026.9 or later, ZHA or Matter; optional helper |
 | [Notification system](docs/notification_system.en.md) | One entry point: channels by level (mobile, ntfy, e-mail), duplicate filter, night time, fallback, text-to-speech and persistent notification relay. | **2026.12.4.0** | Home Assistant 2026.9 or later, four blueprints |
@@ -21,6 +22,12 @@ Each version is the Home Assistant release the blueprint was validated against, 
 A standalone blueprint and a Local To-do list with no size limit: each battery dropping below the threshold, each device silent for several hours and each “low battery” alert is reported once, as soon as it is detected, and added to the list; checking an item removes it from the summary until replacement. A summary is sent at the selected time and days. Phones, watches, computers and UPS units are excluded by default; exclusions can be extended by integration, manufacturer, entity, device or label.
 
 [Installation and settings](docs/battery_watch.en.md) · [Import the blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fbattery_watch%2Fbattery_watch.yaml) · [Examples](examples/battery_watch/automations.yaml)
+
+## Device watch
+
+A standalone blueprint and a Local To-do list with no size limit: a device whose entities have all been unavailable for 30 minutes is reported once, with its model and its integration, then when it is back. Televisions, speakers and phones are excluded by integration; so are services and the clients of routers. A whole integration that falls makes a single line, or none when another automation, such as **Integration watchdog**, already watches it.
+
+[Installation and settings](docs/device_watch.en.md) · [Import the blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdevice_watch%2Fdevice_watch.yaml) · [Examples](examples/device_watch/automations.yaml)
 
 ## Integration watchdog
 

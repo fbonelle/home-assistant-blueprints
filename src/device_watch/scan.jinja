@@ -1,0 +1,147 @@
+{#- Search for the devices that no longer respond, compared with the to-do list used as memory.
+    Input: listed, the items of the list (todo.get_items); only those whose description starts
+    with « device_watch: » belong to this automation. The rest of the description is the key (a
+    device identifier, or « entry: » and the identifier of an integration entry) then the time of
+    the outage, in minutes since 1970.
+    Result: dict(new, back, removals, all).
+      new: outages to add to the list, dict(id, entry, name, details, since, more, whole, quiet,
+           key, summary, line). quiet: another automation reports it, nothing is sent.
+      back: devices of the list that respond again, dict(name, minutes, quiet, uid, line).
+      removals: uid of the items to remove without a word (deleted or excluded since).
+      all: every outage in progress, new ones included, except the checked and the quiet ones.
+    A device no longer responds when each of its entities is unavailable. -#}
+{%- set prefix = 'device_watch:' -%}
+{%- set now_s = now().timestamp() -%}
+{%- set today = now().strftime('%Y-%m-%d') -%}
+{%- set mine = namespace(by_key={}, orphans=[]) -%}
+{%- for i in listed if (i.description | default('', true)).startswith(prefix) -%}
+  {%- set parts = (i.description[prefix | length:] | trim).split(' ') -%}
+  {%- if parts[0] in mine.by_key -%}{%- set mine.orphans = mine.orphans + [i.uid] -%}
+  {%- else -%}
+    {%- set mine.by_key = dict(mine.by_key, **{parts[0]: dict(uid=i.uid, quiet=i.status == 'completed',
+         since=parts[1] | default(0) | int(0) * 60, summary=i.summary)}) -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set domains = excluded_integrations | map('lower') | list -%}
+{%- set watched = watched_integrations | map('lower') | list -%}
+{%- set ex = namespace(devices=excluded_devices | list) -%}
+{%- for l in excluded_labels -%}{%- set ex.devices = ex.devices + label_devices(l) -%}{%- endfor -%}
+
+{#- First pass: silent devices, excluded ones left out. -#}
+{%- set seen = namespace(ids=[], silent=[]) -%}
+{%- for eid in states | selectattr('state', 'eq', 'unavailable') | map(attribute='entity_id') -%}
+  {%- set dev = device_id(eid) -%}
+  {%- if dev and dev not in seen.ids -%}
+    {%- set seen.ids = seen.ids + [dev] -%}
+    {%- set own = device_entities(dev) | list -%}
+    {%- set via = device_attr(dev, 'via_device_id') -%}
+    {%- set entry = config_entry_id(eid) or '' -%}
+    {%- set domain = (config_entry_attr(entry, 'domain') or '') | lower if entry else '' -%}
+    {#- A device behind another one that carries a tracker is the client of a router: it leaves
+        home, it does not break down. -#}
+    {%- if domain not in domains and dev not in ex.devices
+          and (include_services or device_attr(dev, 'entry_type') != 'service')
+          and not (via and own | select('match', 'device_tracker[.]') | list | count > 0) -%}
+      {%- set ents = expand(own) -%}
+      {%- if ents | rejectattr('state', 'eq', 'unavailable') | list | count == 0 -%}
+        {%- set seen.silent = seen.silent + [dict(id=dev, entry=entry, domain=domain, via=via,
+             since=(ents | map(attribute='last_changed') | max).timestamp())] -%}
+      {%- endif -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+
+{#- Second pass: integration entries of which nothing responds any more. The entry is then the
+    outage, not each of its devices. An entry with a single device reads as that device, unless
+    another automation watches it. -#}
+{%- set down = namespace(entries={}, alive=[]) -%}
+{%- set suspects = seen.silent | map(attribute='entry') | reject('eq', '') | unique | list -%}
+{%- set known = mine.by_key.keys() | select('match', 'entry:') | map('replace', 'entry:', '', 1) | list -%}
+{%- for entry in (suspects + known) | unique -%}
+  {%- set group = seen.silent | selectattr('entry', 'eq', entry) | list -%}
+  {%- set whole = group | count > 1 or (group | count == 1 and group[0].domain in watched) -%}
+  {%- if whole or entry in known -%}
+    {%- set here = namespace(alive=false) -%}
+    {%- for eid in integration_entities(config_entry_attr(entry, 'title') or config_entry_attr(entry, 'domain') or '')
+          if not here.alive and states[eid] is not none and states(eid) != 'unavailable'
+          and config_entry_id(eid) == entry -%}
+      {%- set dev = device_id(eid) -%}
+      {%- if dev and device_attr(dev, 'entry_type') != 'service' -%}{%- set here.alive = true -%}{%- endif -%}
+    {%- endfor -%}
+    {%- if here.alive -%}{%- set down.alive = down.alive + [entry] -%}
+    {%- elif whole -%}
+      {%- set down.entries = dict(down.entries, **{entry: dict(count=group | count, domain=group[0].domain,
+           since=group | map(attribute='since') | max)}) -%}
+    {%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+
+{#- Third pass: what is new. The devices of a fallen entry, and those behind a silent device, are
+    explained by it: they are counted, not listed. -#}
+{%- set ns = namespace(held=[], found=[], new=[], back=[], removals=mine.orphans, all=[]) -%}
+{%- for entry, d in down.entries.items() -%}
+  {%- set ns.found = ns.found + [dict(key='entry:' ~ entry, id=none, entry=entry, whole=true, more=0,
+       name=config_entry_attr(entry, 'title') or d.domain, details='whole integration, ' ~ d.count ~ ' device' ~ ('s' if d.count > 1 else ''),
+       since=d.since, quiet=d.domain in watched)] -%}
+{%- endfor -%}
+{%- set silent_ids = seen.silent | map(attribute='id') | list -%}
+{%- for d in seen.silent -%}
+  {%- if d.entry in down.entries or d.via in silent_ids -%}
+    {#- Already listed on its own: it stays, whatever explains its silence now. -#}
+    {%- if d.id in mine.by_key -%}{%- set ns.held = ns.held + [d.id] -%}{%- endif -%}
+  {%- else -%}
+    {%- set name = device_attr(d.id, 'name_by_user') or device_attr(d.id, 'name') or d.id -%}
+    {%- set title = config_entry_attr(d.entry, 'title') if d.entry else none -%}
+    {%- set ns.found = ns.found + [dict(key=d.id, id=d.id, entry=d.entry, whole=false, name=name,
+         more=seen.silent | selectattr('via', 'eq', d.id) | list | count, since=d.since, quiet=false,
+         details=[device_attr(d.id, 'model'), title] | select('string') | reject('in', ['', name]) | unique
+           | join(', '))] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for f in ns.found -%}
+  {%- set item = mine.by_key.get(f.key) -%}
+  {%- if item or now_s - f.since >= delay_minutes * 60 -%}
+    {%- set since = item.since if item and item.since > 0 else f.since -%}
+    {%- set day = since | timestamp_custom('%Y-%m-%d') -%}
+    {%- set head = f.name ~ (' — ' ~ f.details if f.details else '') ~ ' — since ' -%}
+    {%- set tail = '' if f.more == 0 else ' (and ' ~ f.more ~ ' behind it)' -%}
+    {%- set one = dict(f, since=since, quiet=item.quiet if item else f.quiet,
+         line='• ' ~ head ~ since | timestamp_custom('%H:%M' if day == today else '%Y-%m-%d %H:%M') ~ tail,
+         summary=head ~ since | timestamp_custom('%Y-%m-%d %H:%M')) -%}
+    {%- if item -%}{%- set ns.held = ns.held + [f.key] -%}
+    {%- else -%}{%- set ns.new = ns.new + [one] -%}{%- endif -%}
+    {%- if not one.quiet -%}{%- set ns.all = ns.all + [one] -%}{%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+
+{#- Last pass: items that nothing explains any more. A device whose entities have no state yet,
+    during a start, stays in the list; one without any enabled entity leaves it. -#}
+{%- for key, item in mine.by_key.items() if key not in ns.held -%}
+  {%- set outcome = namespace(value='remove', name='') -%}
+  {%- if key.startswith('entry:') -%}
+    {%- set entry = key[6:] -%}
+    {%- set outcome.name = config_entry_attr(entry, 'title') or '' -%}
+    {%- if entry in down.alive and (config_entry_attr(entry, 'domain') or '') | lower not in domains -%}
+      {%- set outcome.value = 'back' -%}
+    {%- endif -%}
+  {%- elif device_attr(key, 'id') -%}
+    {%- set own = device_entities(key) | list -%}
+    {%- set ents = expand(own) -%}
+    {%- set outcome.name = device_attr(key, 'name_by_user') or device_attr(key, 'name') or key -%}
+    {%- if own | count > 0 and ents | count == 0 -%}{%- set outcome.value = 'keep' -%}
+    {%- elif ents | rejectattr('state', 'eq', 'unavailable') | list | count > 0 -%}
+      {%- set outcome.value = 'back' -%}
+    {%- endif -%}
+  {%- endif -%}
+  {%- if outcome.value == 'back' -%}
+    {%- set minutes = ((now_s - item.since) // 60) | int if item.since > 0 else 0 -%}
+    {%- set spent = (minutes // 1440 ~ ' d ' ~ minutes % 1440 // 60 ~ ' h') if minutes >= 1440
+         else (minutes // 60 ~ ' h ' ~ minutes % 60 ~ ' min') if minutes >= 60 else minutes ~ ' min' -%}
+    {%- set ns.back = ns.back + [dict(name=outcome.name, minutes=minutes, quiet=item.quiet, uid=item.uid,
+         line='• ' ~ outcome.name ~ (' — unreachable for ' ~ spent if minutes > 0 else ''))] -%}
+  {%- elif outcome.value == 'remove' -%}
+    {%- set ns.removals = ns.removals + [item.uid] -%}
+  {%- endif -%}
+{%- endfor -%}
+{{ dict(new=ns.new | sort(attribute='name'), back=ns.back | sort(attribute='name'), removals=ns.removals,
+        all=ns.all | sort(attribute='name')) }}

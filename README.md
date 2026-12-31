@@ -9,6 +9,7 @@ Une collection de blueprints pour automatiser Home Assistant avec ses fonctions 
 | Blueprint | Fonction | Version | Prérequis |
 |---|---|---|---|
 | [Battery watch](docs/battery_watch.md) | Signaler tout de suite chaque pile ou batterie à remplacer et chaque appareil muet, puis envoyer un récapitulatif à heure fixe. | **2026.12.4.0** | Home Assistant 2026.9 minimum |
+| [Device watch](docs/device_watch.md) | Signaler une fois chaque appareil qui ne répond plus, puis son retour, sans ceux qui s’éteignent tous les jours ; une intégration entière qui tombe fait une seule ligne. | **2026.12.4.0** | Home Assistant 2026.9 minimum |
 | [Integration watchdog](docs/integration_watchdog.md) | Détecter une panne à partir d’entités choisies, tenter une relance et prévenir si une intervention est nécessaire. | **2026.12.4.0** | Home Assistant 2026.9 minimum |
 | [Lighting remotes and automatic switch-off](docs/lighting.md) | Une action au choix pour chaque geste des télécommandes Aqara, eWeLink, Hue Dimmer, Hue Tap Dial, IKEA BILRESA, IKEA 5 boutons, IKEA marche/arrêt et IKEA STYRBAR ; extinction après une durée d’allumage. | **2026.12.4.1** | Home Assistant 2026.9 minimum, ZHA ou Matter ; assistant facultatif |
 | [Notification system](docs/notification_system.md) | Un point d’entrée unique : canaux par niveau (mobile, ntfy, e-mail), anti-doublon, nuit, bascule de secours, lecture vocale et relais des notifications persistantes. | **2026.12.4.0** | Home Assistant 2026.9 minimum, quatre blueprints |
@@ -21,6 +22,12 @@ Chaque version est celle de Home Assistant avec laquelle le blueprint a été va
 Un blueprint autonome et une liste de tâches locale, sans limite de taille : chaque pile ou batterie qui passe sous le seuil, chaque appareil muet depuis plusieurs heures et chaque alerte « pile faible » est signalé une seule fois, dès sa détection, et ajouté à la liste ; cocher un élément le retire du récapitulatif jusqu’au remplacement. Un récapitulatif part à l’heure et aux jours choisis. Téléphones, montres, ordinateurs et onduleurs sont exclus par défaut ; les exclusions se complètent par intégration, fabricant, entité, appareil ou étiquette.
 
 [Installation et réglages](docs/battery_watch.md) · [Importer le blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fbattery_watch%2Fbattery_watch.yaml) · [Exemples](examples/battery_watch/automations.yaml)
+
+## Device watch
+
+Un blueprint autonome et une liste de tâches locale, sans limite de taille : un appareil dont toutes les entités sont indisponibles depuis 30 minutes est signalé une seule fois, avec son modèle et son intégration, puis à son retour. Téléviseurs, enceintes et téléphones sont exclus par intégration ; les services et les clients des routeurs aussi. Une intégration entière qui tombe fait une seule ligne, ou aucune si une autre automatisation, comme **Integration watchdog**, la surveille déjà.
+
+[Installation et réglages](docs/device_watch.md) · [Importer le blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Ffbonelle%2Fhome-assistant-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fdevice_watch%2Fdevice_watch.yaml) · [Exemples](examples/device_watch/automations.yaml)
 
 ## Integration watchdog
 

@@ -1,0 +1,17 @@
+{%- set ns = namespace(errors=[]) -%}
+{#- To-do list able to add, delete, update and describe its items (1 + 2 + 4 + 64). -#}
+{%- set features = state_attr(memory_entity, 'supported_features') | int(0) -%}
+{%- if not memory_entity.startswith('todo.') or states[memory_entity] is none
+      or states(memory_entity) in ['unavailable', 'unknown']
+      or (features | bitwise_and(71)) != 71 -%}
+  {%- set ns.errors = ns.errors + ['Create a local to-do list used by this automation only (« Local To-do » integration).'] -%}
+{%- endif -%}
+{%- if delay_minutes is not number or delay_minutes is boolean or not 5 <= delay_minutes <= 1440 -%}
+  {%- set ns.errors = ns.errors + ['The delay must be between 5 and 1440 minutes.'] -%}
+{%- endif -%}
+{%- for value in [excluded_integrations, watched_integrations, excluded_devices, excluded_labels] -%}
+  {%- if value is not sequence or value is string or value is mapping -%}
+    {%- set ns.errors = ns.errors + ['A list of integrations, devices or labels is not a list.'] -%}
+  {%- endif -%}
+{%- endfor -%}
+{{ ns.errors | unique | list }}

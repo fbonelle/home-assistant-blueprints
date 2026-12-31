@@ -10,6 +10,10 @@ Implémentation distincte, publiée sous la licence GPL-3.0 de cette collection.
 
 La détection des appareils muets, la mémoire des alertes, la marge de retour et les exclusions par intégration et par fabricant sont propres à cette collection. Les exemples utilisent des identifiants fictifs.
 
+## Device watch
+
+Implémentation originale de cette collection, publiée sous licence GPL-3.0. Les exemples utilisent des identifiants fictifs.
+
 ## Integration watchdog
 
 Le travail sur ce blueprint a commencé à partir de **Reload Integrations Automatically**, par **danimart1991** :

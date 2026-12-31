@@ -45,13 +45,15 @@ MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'Au
 # Family names in the changelog, the same in both languages, listed in alphabetical order.
 LABELS = {
     'battery_watch': 'Battery watch',
+    'device_watch': 'Device watch',
     'integration_watchdog': 'Integration watchdog',
     'lighting': 'Lighting remotes and automatic switch-off',
     'notification_system': 'Notification system',
     'ups_watch': 'UPS watch',
 }
 assert set(LABELS) == set(versioning.FAMILIES)
-# Integrations with requirements that the tests load (local_todo: memory of the battery watch).
+# Integrations with requirements that the tests load (local_todo: memory of the battery watch
+# and of the device watch).
 # A missing entry makes the tests fail and name the requirement (tests/conftest.py).
 TEST_INTEGRATIONS = ['local_todo']
 

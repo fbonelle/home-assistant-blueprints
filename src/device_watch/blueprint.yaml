@@ -1,0 +1,220 @@
+blueprint:
+  name: Device watch
+  description: >-
+    Reports once every device that no longer responds (all its entities unavailable), then its
+    return. Devices that are switched off or leave home every day are excluded by integration:
+    phones, televisions, speakers. When a whole integration falls, it makes one line instead of one
+    per device, or none when another automation already watches it. A local to-do list used by this
+    automation only, with no size limit, remembers the outages in progress, across restarts too.
+    Menu → Run actions sends the complete list again.
+    Guide: https://github.com/fbonelle/home-assistant-blueprints/blob/main/docs/device_watch.en.md
+  domain: automation
+  homeassistant:
+    min_version: '@min_version'  # tools/versioning.py (minimum_ha)
+  source_url: https://github.com/fbonelle/home-assistant-blueprints/blob/main/blueprints/automation/device_watch/device_watch.yaml
+  author: fbonelle
+  input:
+    detection:
+      name: Detection
+      input:
+        memory:
+          name: To-do list used by this automation only
+          description: >-
+            Add the « Local To-do » integration and create a dedicated list. Every outage becomes an
+            item, removed automatically when the device responds again. Checking an item means that
+            its return will not be announced. Items added by hand are ignored.
+          selector:
+            entity:
+              filter:
+              - domain: todo
+                integration: local_todo
+        delay_minutes:
+          name: Delay before reporting a device
+          description: >-
+            Time without any response. It rules out short outages, reloads and restarts of Home
+            Assistant, which start it again.
+          default: 30
+          selector:
+            number: {min: 5, max: 1440, step: 5, unit_of_measurement: min, mode: box}
+        scan_minutes:
+          name: Check frequency
+          default: /15
+          selector:
+            select:
+              options:
+              - {value: /5, label: Every 5 minutes}
+              - {value: /15, label: Every 15 minutes}
+              - {value: /30, label: Every 30 minutes}
+    exclusions:
+      name: What is left out
+      input:
+        excluded_integrations:
+          name: Excluded integrations
+          description: >-
+            Their devices are switched off or leave home every day. Add any other integration by its
+            domain. The clients of a router (devices behind another one that carry a tracker) are
+            always left out.
+          default: [androidtv_remote, apple_tv, browser_mod, cast, dlna_dmr, icloud, icloud3, mobile_app]
+          selector:
+            select:
+              multiple: true
+              custom_value: true
+              options:
+              - {value: androidtv_remote, label: Android TV Remote (androidtv_remote)}
+              - {value: apple_tv, label: Apple TV (apple_tv)}
+              - {value: braviatv, label: Sony Bravia TV (braviatv)}
+              - {value: browser_mod, label: Browser Mod (browser_mod)}
+              - {value: cast, label: Google Cast (cast)}
+              - {value: dlna_dmr, label: DLNA Digital Media Renderer (dlna_dmr)}
+              - {value: icloud, label: Apple iCloud (icloud)}
+              - {value: icloud3, label: iCloud3 (icloud3)}
+              - {value: mobile_app, label: Mobile app (mobile_app)}
+              - {value: roku, label: Roku (roku)}
+              - {value: samsungtv, label: Samsung Smart TV (samsungtv)}
+              - {value: sonos, label: Sonos (sonos)}
+              - {value: webostv, label: LG webOS TV (webostv)}
+        watched_integrations:
+          name: Integrations watched by another automation
+          description: >-
+            For example with the « Integration watchdog » blueprint. When nothing of the integration
+            responds any more, this automation sends nothing: the other one does. A single device
+            that fails while the others respond is still reported here. Use domains, such as netatmo.
+          default: []
+          selector:
+            select:
+              multiple: true
+              custom_value: true
+              options: []
+        excluded_devices:
+          name: Excluded devices
+          default: []
+          selector:
+            device:
+              multiple: true
+        excluded_labels:
+          name: Excluded labels
+          description: Devices carrying one of these labels are ignored.
+          default: []
+          selector:
+            label:
+              multiple: true
+        include_services:
+          name: Also report services
+          description: >-
+            Home Assistant tells equipment from services: weather, calendars, apps, custom
+            repositories, monitors. Services are left out by default.
+          default: false
+          selector: {boolean: {}}
+    notifications:
+      name: Notifications
+      input:
+        alert_actions:
+          name: Actions when devices no longer respond
+          description: >-
+            Run once for all the devices just detected. Available variables: device_title,
+            device_message (one line each), device_new, device_all (every outage in progress), lists
+            of mappings id, entry, name, details, since, more, whole; device_count (outages in
+            progress).
+          default: []
+          selector: {action: {}}
+        recovery_actions:
+          name: Actions when devices respond again
+          description: >-
+            Same variables; device_message lists the devices that are back, and device_back is a list
+            of mappings name, minutes.
+          default: []
+          selector: {action: {}}
+mode: single
+max_exceeded: silent
+triggers:
+- trigger: time_pattern
+  minutes: !input scan_minutes
+variables:
+  memory_entity: !input memory
+  delay_minutes: !input delay_minutes
+  excluded_integrations: !input excluded_integrations
+  watched_integrations: !input watched_integrations
+  excluded_devices: !input excluded_devices
+  excluded_labels: !input excluded_labels
+  include_services: !input include_services
+actions:
+- variables:
+    # Without a trigger (Menu → Run actions), the complete list is sent again.
+    manual: '{{ trigger is not defined or trigger.platform is not defined or trigger.platform is none }}'
+    notification_id: '{{ "device_watch_" ~ sha256(this.entity_id)[:12] }}'
+    errors: '@template:validation'
+- if: '{{ errors | count > 0 }}'
+  then:
+  - action: persistent_notification.create
+    data:
+      notification_id: '{{ notification_id }}'
+      title: Device watch — configuration
+      message: '{{ errors | join("\n") }}'
+  - action: system_log.write
+    data:
+      logger: device_watch
+      level: warning
+      message: '{{ this.entity_id }}: {{ errors | join(" ") }}'
+  - stop: Invalid configuration; memory unchanged.
+# The settings are valid (again): their alert is over. No effect when there is none.
+- action: persistent_notification.dismiss
+  data: {notification_id: '{{ notification_id }}'}
+- &read
+  action: todo.get_items
+  target: {entity_id: '{{ memory_entity }}'}
+  data:
+    status: [needs_action, completed]
+  response_variable: memory_items
+- &listed
+  variables:
+    listed: '{{ memory_items[memory_entity]["items"] | default([], true) }}'
+- &scan
+  variables:
+    scan: '@template:scan'
+# Something changed: look again two minutes later. After a restart or the return of an
+# integration, its devices come back one after the other and would make as many false alerts.
+- if: '{{ (scan.new | count + scan.back | count + scan.removals | count) > 0 }}'
+  then:
+  - delay: {minutes: 2}
+  - *read
+  - *listed
+  - *scan
+- variables:
+    device_new: '{{ (scan.all if manual else scan.new | rejectattr("quiet") | list) }}'
+    device_back: '{{ scan.back | rejectattr("quiet") | list }}'
+    device_all: '{{ scan.all }}'
+    device_count: '{{ scan.all | count }}'
+- if: '{{ device_new | count > 0 }}'
+  then:
+  - variables:
+      device_title: '🔴 Unreachable devices ({{ device_new | count }})'
+      device_message: '{{ device_new | map(attribute="line") | join("\n") }}'
+  - sequence: !input alert_actions
+# The outages are noted after the alert, so that a failed action is run again at the next check.
+- repeat:
+    for_each: '{{ scan.new }}'
+    sequence:
+    - action: todo.add_item
+      target: {entity_id: '{{ memory_entity }}'}
+      data:
+        item: '{{ repeat.item.summary }}'
+        description: 'device_watch:{{ repeat.item.key }} {{ (repeat.item.since // 60) | int }}'
+    # Reported by another automation: checked at once, so that its return is not announced either.
+    - if: '{{ repeat.item.quiet }}'
+      then:
+      - action: todo.update_item
+        target: {entity_id: '{{ memory_entity }}'}
+        data: {item: '{{ repeat.item.summary }}', status: completed}
+- if: '{{ device_back | count > 0 }}'
+  then:
+  - variables:
+      device_title: '🟢 Devices back ({{ device_back | count }})'
+      device_message: '{{ device_back | map(attribute="line") | join("\n") }}'
+  - sequence: !input recovery_actions
+- variables:
+    done: '{{ scan.removals + scan.back | map(attribute="uid") | list }}'
+- if: '{{ done | count > 0 }}'
+  then:
+  - action: todo.remove_item
+    target: {entity_id: '{{ memory_entity }}'}
+    data: {item: '{{ done }}'}

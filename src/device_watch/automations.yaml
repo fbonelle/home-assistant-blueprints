@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Fictional identifiers. Replace the to-do list and the notification actions before enabling.
+# Create the list with the Local To-do integration; it cannot be declared in YAML.
+- id: device_watch_house
+  alias: Device watch — house
+  use_blueprint:
+    path: fbonelle/device_watch.yaml
+    input:
+      memory: todo.unreachable_devices
+      delay_minutes: 30
+      scan_minutes: /15
+      excluded_integrations: [androidtv_remote, apple_tv, browser_mod, cast, dlna_dmr, icloud, icloud3, mobile_app]
+      watched_integrations: [netatmo, overkiz]
+      alert_actions:
+      - action: notify.mobile_app_example_phone
+        data:
+          title: '{{ device_title }}'
+          message: '{{ device_message }}'
+      recovery_actions:
+      - action: notify.mobile_app_example_phone
+        data:
+          title: '{{ device_title }}'
+          message: '{{ device_message }}'

@@ -10,6 +10,10 @@ A separate implementation, released under this collection's GPL-3.0 license. Its
 
 Silent-device detection, alert memory, the recovery margin and exclusions by integration and manufacturer are specific to this collection. Examples use fictional identifiers.
 
+## Device watch
+
+Original implementation in this collection, published under GPL-3.0. Examples use fictional identifiers.
+
 ## Integration watchdog
 
 Work on this blueprint started from **Reload Integrations Automatically**, by **danimart1991**:

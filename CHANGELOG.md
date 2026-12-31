@@ -2,6 +2,12 @@
 
 **Français** · [English](CHANGELOG.en.md)
 
+## Device watch 2026.12.4.0 — 2026-12-31
+
+- Nouveau blueprint **Device watch** : chaque appareil qui ne répond plus est signalé une fois, avec son modèle et son intégration, puis à son retour.
+- Les appareils éteints tous les jours sont exclus par intégration (téléviseurs, enceintes, téléphones), ainsi que les services et les clients des routeurs.
+- Une intégration entière qui tombe fait une seule ligne, ou aucune si une autre automatisation la surveille déjà.
+
 ## Lighting 2026.12.4.1 — 2026-12-28
 
 - Suppression du réglage interne `max_exceeded`, sans effet avec le mode `restart` et signalé par l’intégration Spook dans les réparations de Home Assistant. Le comportement ne change pas.
